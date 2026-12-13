@@ -55,7 +55,7 @@ export function mountProviders({document, Option, dom: {$, badge, dialogs, el}, 
     $("form-dup-warn").hidden = !dup;
 
     const busy = store.actionPending || store.resyncing || Boolean(store.setup?.busy) || store.setup?.login?.busy;
-    const passed = store.setup?.report?.status === "passed";
+    const passed = store.setup?.report?.status === "passed" && store.setup?.risk_notice?.acknowledged !== false;
     const allowedModel = cachedModels.some(model => model.id === m) || editingRow?.model === m;
     const allowSubmit = !busy && Boolean(m) && allowedModel && !dup && (editingProviderId ? Boolean(editingRow) : passed);
     $("apply").disabled = !allowSubmit;
@@ -278,7 +278,8 @@ export function mountProviders({document, Option, dom: {$, badge, dialogs, el}, 
     $("tools-mode").disabled = busy || !selected;
     $("use-default").disabled = busy;
     $("refresh-catalog").disabled = busy;
-    $("open-add-model").disabled = busy || !passed || !models.length;
+    const riskPending = data.risk_notice?.acknowledged === false;
+    $("open-add-model").disabled = busy || riskPending || !passed || !models.length;
     syncFormValidation();
 
     badge("model-badge", models.length ? t("{0} 个可用", [models.length]) : t("等待登录"), passed ? "ready" : "");
@@ -290,7 +291,7 @@ export function mountProviders({document, Option, dom: {$, badge, dialogs, el}, 
       : data.result?.model_changed ? t("已更新底层模型，将在下轮对话重建会话。")
       : "";
 
-    const providerKey = JSON.stringify([getLanguage(), configured, data.global_effort, busy, cachedModels]);
+    const providerKey = JSON.stringify([getLanguage(), configured, data.global_effort, busy, riskPending, cachedModels]);
     if (providerSignature !== providerKey) {
       if (!configured.length) {
         $("configured").replaceChildren(el("p", "small", passed ? t("尚未添加模型，点击右上角「添加模型」。") : t("请先在「环境与认证」完成登录。")));
@@ -337,7 +338,7 @@ export function mountProviders({document, Option, dom: {$, badge, dialogs, el}, 
 
           const toggleBtn = el("button", "btn btn-ghost btn-sm", row.enabled ? t("停用") : t("启用"));
           toggleBtn.type = "button";
-          toggleBtn.disabled = busy;
+          toggleBtn.disabled = busy || (!row.enabled && riskPending);
           toggleBtn.addEventListener("click", () => {
             if (row.enabled) openImpactModal(row.id, "disable", toggleBtn);
             else action("provider-toggle", {provider_id: row.id, enabled: true, confirm: true});

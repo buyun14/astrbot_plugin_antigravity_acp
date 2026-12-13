@@ -12,6 +12,8 @@
 | --- | --- | --- | --- |
 | 找不到或启动失败 `NOT_INSTALLED` / `COMMAND_NOT_FOUND` / `PERMISSION` / `LAUNCH` / `STARTUP_EXIT` / `CLI_WRAPPER` | [process.py](../agy_provider/process.py)、[paths.py](../agy_provider/paths.py)、[windows_job.py](../agy_provider/windows_job.py) | [启动与清理](../tests/test_process_hardening.py)、[路径](../tests/test_paths.py)、[启动诊断](../tests/test_diagnostics.py)、[ACP 握手与包装脚本](../tests/test_acp.py)、[子进程环境](../tests/test_child_env.py) | [同用户检测](#无生成检测与实际服务对照)、[环境变量缺失](#cli-因缺少环境变量失败) |
 | `AUTH` / `AUTH_BRIDGE`、登录后仍无模型 | [auth.py](../agy_provider/auth.py)、[login.py](../agy_provider/login.py)、[probe.py](../agy_provider/probe.py) | [认证](../tests/test_auth_config.py)、[登录](../tests/test_login.py)、[自检](../tests/test_diagnostics.py) | [启动与登录](#启动登录与模型设置) |
+| `POLICY`、账号停用或条款违规 | [notices.py](../agy_provider/notices.py)、[errors.py](../agy_provider/errors.py) | [终端通知](../tests/test_notices.py)、[冷却短路](../tests/test_failure_guard.py) | 停止自动化和重试，到官方客户端核对账号状态与[条款](https://antigravity.google/terms)，按官方指引申诉。 |
+| `AUTH` 且提示 `Verification Required` | [notices.py](../agy_provider/notices.py) | [防重放](../tests/test_host_replay.py) | 停止重试，在官方客户端完成验证。此类请求禁止宿主 fallback，验证后无需等待生成冷却。 |
 | `REGION`、`FAILED_PRECONDITION` 提示地区不受支持（#104） | [notices.py](../agy_provider/notices.py)、[errors.py](../agy_provider/errors.py) | [终端通知](../tests/test_notices.py)、[失败与 fallback](../tests/test_failure_guard.py) | 核对 AstrBot 运行环境的网络出口地区或代理节点地区是否在上游 API 的服务范围内。 |
 | `MODEL` / `NO_MODELS`、默认路由异常、漂移、`REFERENCE_BLOCKED`、保存部分成功 | [onboarding.py](../agy_provider/onboarding.py)、[routing.py](../agy_provider/routing.py)、[main.py](../main.py) | [路由](../tests/test_routing.py)、[设置](../tests/test_onboarding.py)、[初始化](../tests/test_main_init.py)、[DOM](../tests/setup.test.mjs) | [模型设置](#启动登录与模型设置) |
 | `RATE_LIMIT` / `QUOTA`、重试告警出现在正文、#14/#19 | [notices.py](../agy_provider/notices.py)、[errors.py](../agy_provider/errors.py)、[failure_guard.py](../agy_provider/failure_guard.py)、[system_prompt.py](../agy_provider/system_prompt.py) | [告警](../tests/test_notices.py)、[候选](../tests/test_content_429.py)、[宿主能力声明](../tests/test_system_prompt.py)、[Safe Mode](../tests/test_safe_mode_rule.py)、[冷却](../tests/test_failure_guard.py) | [429](#rate_limit--quota-与-14) |
@@ -44,7 +46,9 @@ python -m agy_provider.probe --command /absolute/path/to/agy --timeout 60
 
 `NETWORK`、`TLS`、`TIMEOUT` 先查阶段、出口/DNS、证书、代理与时限；`PROXY_AUTH` / `PROXY` 查 407、代理协议和容器可达性。`TRANSPORT` / `PROTOCOL` 查 JSON-RPC、EOF 和实际退出码。显式 RPC 错误不被泛化 stderr 覆盖，只有同阶段已识别的 stderr 信号才可辅助细化通用错误。通用 `-32000` 或 403 无法单独判断登录或封禁。错误映射见 [errors.py](../agy_provider/errors.py)。
 
-`AUTH` 表示认证检查未通过。此前已登录时，先核对 AstrBot 运行环境的代理和 Google 认证域名连通性，再重新检测。首次登录或确认授权失效时，用 AstrBot 服务用户完成官方登录。登录命令成功后仍需通过 ACP 会话检查。
+收到 `Verification Required` 时，先在官方客户端完成账号验证。其他 `AUTH` 表示认证检查未通过。此前已登录时，先核对 AstrBot 运行环境的代理和 Google 认证域名连通性，再重新检测。首次登录或确认授权失效时，用 AstrBot 服务用户完成官方登录。登录命令成功后仍需通过 ACP 会话检查。
+
+若提示账号被限制、停用或违反条款，不要反复登录、切换实例或继续发送测试消息。保留出错时间，参照[账号风险、限流与申诉诊断](security-hygiene.md#账号风险限流与申诉诊断)核对实发与短路次数。冷却结束并不代表官方已解除限制。
 
 ### CLI 因缺少环境变量失败
 

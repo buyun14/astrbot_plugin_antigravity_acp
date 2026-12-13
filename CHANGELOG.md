@@ -2,6 +2,36 @@
 
 记录各版本面向用户的功能、修复、兼容性及升级须知。开发过程与测试详情可查阅对应 PR、Issue 和 Actions 历史。
 
+## 0.15.2（2026-12-13）
+
+### 中文
+
+- **地区限制错误不再混入正文。** agy 返回 `⚠ FAILED_PRECONDITION (code 400): User location is not supported...` 时，插件现在将其识别为 `REGION`，停止自动重试并提示检查网络出口地区；尚未交付任何内容时，仍允许 AstrBot 切换到备用模型。[#104](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/104)
+- **账号风险保护。** 识别 `Verification Required`、账号停用/限制和违规提示后立即停止自动重试；账号级限制不会触发备用模型重放，避免在多个实例间重复请求。`QUOTA`、`RATE_LIMIT`、`REGION`、`POLICY` 按实例和模型短暂冷却，排队中的请求会在真正启动 CLI 前再次检查，工具续轮不被冷却打断。
+- **首次使用风险确认。** 在 WebUI 首次创建或启用 ACP 实例前，会展示 Google 官方条款、账号限制风险和个人使用建议，需要主动勾选确认；确认状态只保存在插件数据目录的说明版本与 UTC 时间，不关联账号身份。选择「稍后」可从页顶横幅重新打开，已有实例继续聊天。
+- **脱敏诊断增强。** 「诊断报告」新增近 24 小时请求量、按小时分布、CLI 重试档位、快速中止、账号风险信号以及并发/排队概况，便于区分本地重试、宿主 fallback 与上游限制。报告仍不包含凭据、账号标识或聊天内容。
+- 插件提供本地节流、明确受限后的自动重试拦截和脱敏诊断，但无法保证账号不被限流、限制或停用；请遵守官方条款并优先使用本人账号自用。
+
+**升级说明**
+
+- 继续支持 AstrBot `>=4.29.4,<4.31` 和 Python 3.11+。更新后重载插件即可，现有配置、实例和默认权限保持不变；本次没有新增配置项。
+- 风险确认只在首次创建或启用实例时出现，已有实例不需要重新确认。
+- 如需回退，保留配置和数据目录，重新安装 [v0.15.1](https://github.com/sl251/astrbot_plugin_antigravity_acp/releases/tag/v0.15.1) 并重载插件。
+
+### English
+
+- **Region errors no longer leak into replies.** When agy reports `⚠ FAILED_PRECONDITION (code 400): User location is not supported...`, the plugin classifies it as `REGION`, stops automatic retries and points to the network exit region. If nothing has been delivered yet, AstrBot can still fall back to another model. [#104](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/104)
+- **Account-risk protection.** `Verification Required`, account suspension/restriction and policy-violation notices stop automatic retries immediately. Account-level restrictions do not replay against fallback providers. `QUOTA`, `RATE_LIMIT`, `REGION` and `POLICY` failures cool down per instance and model; queued requests re-check before starting the CLI, while tool continuations are not blocked by the cooldown.
+- **First-use risk acknowledgement.** Before the first ACP instance is created or enabled in WebUI, the plugin shows Google's official terms, account-limit risks and personal-use guidance and requires an explicit confirmation. Only the notice version and UTC time are stored in the plugin data directory; no account identity is recorded. Choosing Later reopens it from the top banner, and existing instances keep working.
+- **Redacted diagnostics.** The diagnostic report now includes 24-hour request counts, hourly distribution, CLI retry levels, fast aborts, account-risk signals and concurrency/queue state, making it easier to tell local retries, host fallback and upstream limits apart. Credentials, account identifiers and chat content remain excluded.
+- The plugin adds local throttling, stops automatic retries after explicit restrictions and provides redacted diagnostics, but cannot guarantee that an account will not be throttled, restricted or suspended. Follow the official terms and prefer personal use with your own account.
+
+**Upgrading**
+
+- AstrBot `>=4.29.4,<4.31` and Python 3.11+ remain supported. Reload the plugin after updating. Existing settings, instances and default permissions carry over; no new configuration options were added.
+- The risk acknowledgement appears only when creating or enabling an instance for the first time. Existing instances do not need to acknowledge it again.
+- To roll back, keep your configuration and data directories, reinstall [v0.15.1](https://github.com/sl251/astrbot_plugin_antigravity_acp/releases/tag/v0.15.1) and reload the plugin.
+
 ## 0.15.1（2026-12-13）
 
 ### 中文

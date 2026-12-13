@@ -651,6 +651,9 @@ h2 {
 .session-list summary .badge { margin: 0 6px; }
 .session-dialog { margin: auto; padding: 20px; max-width: min(26rem, 90vw); }
 .session-dialog:not([open]) { display: none; }
+#risk-confirm { gap: 12px; max-width: min(33rem, 90vw); max-height: 90vh; overflow-y: auto; color: inherit; }
+#risk-confirm > * { flex-shrink: 0; margin: 0; }
+#risk-confirm a { color: var(--primary); text-decoration: underline; }
 .session-dialog::backdrop { background: rgb(0 0 0 / 38%); }
 
 .monitor-overview {

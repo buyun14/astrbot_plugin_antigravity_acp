@@ -490,6 +490,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         }
         service = self._make_service(manager)
 
+        service.risk_acknowledged = True
         # Non-ACP rejected across all provider-* gates
         for action in ("provider-impact", "provider-default", "provider-delete", "provider-toggle"):
             payload = {"csrf": service.csrf, "provider_id": "zhipu_vlm"}

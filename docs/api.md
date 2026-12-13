@@ -16,6 +16,12 @@
 | 400 | `CONFIG`、`UNSUPPORTED` 等业务错误；原有 `setup/*` 停用时 `CLOSED` 也是 400 |
 | 500 | `INTERNAL`（本地操作失败） |
 
+## 账号风险确认
+
+GET `setup/status` 增加 `"risk_notice":{"version":1,"acknowledged":false,"terms_url":"https://antigravity.google/terms"}`。POST `setup/risk-ack` 仅接受 `{"csrf":"<本次加载的 csrf>","version":1,"accepted":true}`。须为当前整数版本且明确接受，缺键、额外或重复键、类型和版本不符均返回 `400 CONFIG`，错误的 CSRF 字符串返回 `403 CSRF_EXPIRED`。成功返回与状态接口相同的快照，其中 `risk_notice.acknowledged=true`，重复确认不更新首次确认时间。
+
+未确认时 `setup/apply`（创建或复用并启用）及 `setup/provider-toggle` 的 `enabled=true` 返回 `400 CONFIG`。停用、环境检查、登录、额度刷新、只读查询和已有实例聊天不受影响。
+
 ## 模型管理与路由
 
 GET `setup/status` 返回 `cached_models`、`efforts_by_model`、`providers`、`routing`、`busy`、`operation`、`report`、`result` 和 `action_error` 等。切换下拉模型使用缓存，显式刷新目录走 `setup/check`，暂态失败保留已发现的目录。后台操作先返回快照，轮询至 `busy=false` 并检查结果。新建若保存成功但切默认失败，`result.provider_id` 仍保留，`default_selected=false` 和 `action_error` 表示部分成功。
@@ -71,7 +77,7 @@ GET `setup/status` 的 `tool_policy` 字段与 POST `setup/tool-policy` 的成�
 
 GET `monitor/quota` 仅读内存缓存并核验环境，不启动 CLI。进入监控、页面恢复或登录结束时先 GET，缺失或过期才尝试一次按需 POST。GET 失败、缺少面板就绪条件或登录忙碌时跳过自动 POST。常规监控轮询不触发额度查询；仅在 `query_method="usage_subcommand"`（CLI ≥ 1.5.22）且 `auto_refresh_supported=true` 时，面板会在监控页可见期间按本地偏好（默认开启，60/120/300 秒可调）先 GET 核对缓存新鲜度再按需刷新，并在某额度桶跨过 `fetched_at < reset_time <= now` 时触发一次复核，已过期重置时间不会循环重查。
 
-POST `setup/quota-refresh` 仅接受 `csrf` 与可选严格布尔值 `force`，省略或 `true` 跳过成功缓存和失败冷却。`force=false` 与 `/agy quota` 走 60 秒缓存；登录环境标记未变化时，暂态失败按 `60s -> 120s -> 240s -> 300s` 指数退避，非暂态错误（`AUTH`、`NOT_INSTALLED`、`PERMISSION`、`UNSUPPORTED`）标记 `retry_mode="manual"` 等待手动刷新或环境变化。并发合并。`QuotaService` 复用已探明且未替换的 CLI 版本，CLI ≥ 1.5.22 使用官方 `agy usage --json`，CLI 1.5.17～1.5.21 保留兼容 `agy -p "/usage" --output-format json`，低于 1.5.17 拒绝启动并标 `unsupported`；新版命令失败时不回退到旧版 `/usage`。总超时 30 秒，仅接受 `usage` 命令结果，存在 `num_turns` 时必须为整数 0。子进程按用途接收白名单内的运行及认证环境，插件仅读认证文件元数据。`proxy_mode=inherit` 沿用白名单内的代理变量，`custom` 注入 `proxy_url`，`direct` 清除代理服务器变量并保留 `NO_PROXY`。详见[子进程环境隔离](security-hygiene.md#cli-子进程环境隔离)。
+POST `setup/quota-refresh` 仅接受 `csrf` 与可选严格布尔值 `force`，省略或 `true` 跳过成功缓存和失败冷却。`force=false` 与 `/agy quota` 走 60 秒缓存；登录环境标记未变化时，暂态失败按 `60s -> 120s -> 240s -> 300s` 指数退避，非暂态错误（`AUTH`、`POLICY`、`REGION`、`NOT_INSTALLED`、`PERMISSION`、`UNSUPPORTED`）标记 `retry_mode="manual"` 等待手动刷新或环境变化。并发合并。`QuotaService` 复用已探明且未替换的 CLI 版本，CLI ≥ 1.5.22 使用官方 `agy usage --json`，CLI 1.5.17～1.5.21 保留兼容 `agy -p "/usage" --output-format json`，低于 1.5.17 拒绝启动并标 `unsupported`；新版命令失败时不回退到旧版 `/usage`。总超时 30 秒，仅接受 `usage` 命令结果，存在 `num_turns` 时必须为整数 0。子进程按用途接收白名单内的运行及认证环境，插件仅读认证文件元数据。`proxy_mode=inherit` 沿用白名单内的代理变量，`custom` 注入 `proxy_url`，`direct` 清除代理服务器变量并保留 `NO_PROXY`。详见[子进程环境隔离](security-hygiene.md#cli-子进程环境隔离)。
 
 管理员可用 `/agy quota refresh` 跳过额度缓存和失败冷却，与 WebUI 手动刷新一样合并正在执行的查询。服务复用同一可执行文件已确认的版本，路径或文件元数据变化后重新探测。查询失败时，插件日志记录方法、阶段、错误分类、可用的退出码和耗时。临时目录删除失败单独告警，已解析的额度仍可返回。
 
@@ -84,6 +90,12 @@ CLI 额度桶的 `reset_time` 缺失、为 `null` 或为空字符串时，快照
 ## 近 24 小时运行统计
 
 GET `monitor/status` 使用 schema v2，含 `routing`、失败摘要、窗口及 `instances`。每实例 `summary` 和 `recent_turns` 使用合并后的实时和已恢复样本；保留最多 100 轮，接口返回最近 20 轮。`/agy cost` 同源。`historical: true` 表示已恢复样本，`history_storage` 为 `available` / `memory_only`，未加载为 `null`。`pool`、`latest_context` 与运行状态来自当前 runtime。缺失用量保持 `null`，复用率按实际发出的轮次计算。额度查询不进入生成统计。[落盘字段、保留期限及降级](architecture.md#监控明细存储)
+
+以下字段为 schema v2 的可选增量。未激活实例的 `summary` 和 `pool` 仍为 `null`，旧快照缺失字段时显示未知。
+
+- `summary.traffic.window_hours=24`。与现有统计共用最多 100 轮样本。`requests_sent` 为实际写出 prompt 的轮数，`requests_short_circuited` 为未发出的轮数（含预检拦截）。`hourly_requests` 从旧到新列出当前 UTC 自然小时及之前 23 小时的实发数，按记录时间分桶，无效时间跳过。`peak_hourly_requests` 为桶最大值。滚动窗口最早的零散时段可能仅计入总数。
+- `cli_retry_attempts` 以已观察到的 CLI 档位字符串为键、轮数为值。`cli_retry_turns` 只计档位大于 1 的轮次，`max_cli_retry_attempt` 在没有观察值时为 `null`。恢复的旧历史不补猜档位。`fast_abort_turns` 为快速中止轮数。`risk_signals` 仅列出出现过的 `AUTH/QUOTA/RATE_LIMIT/REGION/POLICY`，每项为 `{code,count,first_at,last_at}`，首末时间为 UTC ISO 8601，无有效时间则为 `null`。短路也可产生风险信号。
+- `pool` 保留原字段，新增 `waiting_callers`、`active_requests`（当前租约数）、`max_concurrent`、`max_pending` 和 `queue_timeout`（秒），反映当前状态。
 
 `summary.rebuild_summary` 仅统计已发送、有稳定会话身份且排除 `cold_start` 和 `no_identity` 的重建。每轮只计一个主因。`total` 为重建总数，`reason` 和 `count` 是最常见主因及其次数。无样本时返回 `null`。同一主因出现至少两次时，面板可显示对应提示。
 

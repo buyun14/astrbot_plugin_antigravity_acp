@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from agy_provider.errors import AgyError
+from agy_provider.errors import AgyError, remote_error
 from agy_provider.host_compat import install_host_compat, uninstall_host_compat
 
 
@@ -147,11 +147,15 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         install_host_compat(runner, owner="test-owner", logger=Mock())
         try:
             for partial, error in (("partial", AgyError("QUOTA", "safe")),
+                                   ("", remote_error("Verification Required")),
+                                   ("", remote_error("Account suspended")),
                                    ("", AgyError("UPSTREAM", "after tool", no_retry=True, no_fallback=True))):
                 events, one, two, instance = await self.run_case(runner, partial=partial, error=error)
                 self.assertEqual((one.calls, two.calls), (1, 0))
                 self.assertEqual(events[-1].role, "err")
                 self.assertIs(instance.provider, one)
+            _, primary, other, _ = await self.run_case(runner, error=remote_error("User location is not supported"))
+            self.assertEqual((primary.calls, other.calls), (1, 1))
             # Cooldown is no_retry but permits a different fallback before output.
             events, one, two, _ = await self.run_case(runner, error=AgyError("RATE_LIMIT", "cooldown", no_retry=True))
             self.assertEqual(two.calls, 1)

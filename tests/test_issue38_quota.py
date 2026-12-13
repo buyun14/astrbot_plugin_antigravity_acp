@@ -293,6 +293,17 @@ class QuotaTests(unittest.IsolatedAsyncioTestCase):
         self.query.assert_not_awaited()
         self.assertEqual(self.version.await_count, 2)
 
+    async def test_restrictions_require_manual_refresh(self):
+        for reason, code in (("Verification Required", "AUTH"), ("Account suspended", "POLICY"),
+                             ("User location is not supported", "REGION")):
+            self.query.reset_mock()
+            self.query.side_effect = quota._query_error(reason, "", "QUOTA_FAILED", 1)
+            result = await self.service.refresh(force=True)
+            self.assertEqual(result["error"]["code"], code)
+            self.assertEqual(result["retry_mode"], "manual")
+            await self.service.refresh()
+            self.query.assert_awaited_once()
+
     async def test_automatic_failure_cooldown_and_manual_retry(self):
         self.query.side_effect = AgyError("AUTH", "private")
         first = await self.service.refresh()

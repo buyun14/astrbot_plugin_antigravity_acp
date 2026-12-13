@@ -1,6 +1,6 @@
 import {getLanguage, t} from "./i18n.js";
 import {isAuthDeniedError, parseBridgeError} from "./api.js";
-import {activeLogin, formatCompactTokens, formatDuration, formatEffortBadge, formatFaultBrief,
+import {activeLogin, diagCount, diagUnknown, riskSignals, formatCompactTokens, formatDuration, formatEffortBadge, formatFaultBrief,
   monitorAgo, monitorCount, monitorPercent, monitorShortTime, monitorTime, panelRouting, toolsModeLabels,
   rebuildReasonLabels, turnStatusLabels} from "./formatters.js";
 
@@ -12,6 +12,14 @@ const reuseTips = {
   system_changed: "请检查人格或插件是否每轮都在更改系统提示。",
   tool_hash_changed: "请检查每轮提供的工具列表和参数声明是否稳定。",
 };
+
+function trafficHint(traffic) {
+  const signals = riskSignals(traffic);
+  const risks = signals?.every(row => diagCount(row.count) !== diagUnknown)
+    ? signals.reduce((sum, row) => sum + row.count, 0) : null;
+  const values = [traffic?.requests_sent, traffic?.peak_hourly_requests, traffic?.cli_retry_turns, risks];
+  return t("ui132", values.map(value => diagCount(value) === diagUnknown ? t("未知") : monitorCount(value)));
+}
 
 function reuseHint(summary) {
   const {total, reason, count} = summary?.rebuild_summary || {};
@@ -409,6 +417,7 @@ export function mountMonitor({dom: {$, badge, el, kvItem, svgNode}, store, api, 
       }
       head.append(idGroup, badges);
       card.append(head);
+      card.append(el("p", "small hint-text", trafficHint(summary?.traffic)));
 
       if (row.runtime_state !== "active") {
         card.append(el("p", "monitor-empty", row.runtime_state === "configured" ? t("已配置未初始化，暂无运行统计。") : t("运行状态未知。")));

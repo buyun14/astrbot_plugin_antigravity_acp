@@ -41,7 +41,7 @@ class Content429IntegrationTests(unittest.IsolatedAsyncioTestCase):
                                 return_value=LaunchInfo("fake", "agy 1.5.9", False))),
                             patch("agy_provider.sessions.launch_args", return_value=[
                                 sys.executable, str(FIXTURE), scenario]),
-                            patch("agy_provider.telemetry.logger.info") as info,
+                            patch("agy_provider.sessions.logger.info") as info,
                         ):
                             with self.assertRaises(AgyError) as caught:
                                 await provider.text_chat(

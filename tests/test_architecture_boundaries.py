@@ -19,6 +19,7 @@ PURE_LEAF_MODULES = (
     "schema_regex",
     "errors",
     "notices",
+    "telemetry",
     "config",
     "builtin_tools",
     "context_usage",
@@ -131,6 +132,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{mod}.py 不得依赖运行时或宿主层：{sorted(forbidden_internal.intersection(targets))}",
                     )
 
+    def test_onboarding_has_no_direct_core_runtime_import(self):
+        for node, _ in _iter_imports(PKG_ROOT / "onboarding.py"):
+            self.assertFalse(_resolved_internal_targets("onboarding", node).intersection(CORE_RUNTIME_MODULES))
+
     def test_core_runtime_does_not_depend_on_host_or_webui_layers(self):
         for mod in CORE_RUNTIME_MODULES:
             path = PKG_ROOT / f"{mod}.py"
@@ -203,6 +208,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for args in (
             [sys.executable, "-S", "-m", "agy_provider.probe", "--help"],
             [sys.executable, "-S", "-c", "import agy_provider.mcp_bridge"],
+            [sys.executable, "-S", "-c", "import agy_provider.errors, agy_provider.notices, agy_provider.telemetry"],
         ):
             with self.subTest(cmd=args):
                 proc = subprocess.run(

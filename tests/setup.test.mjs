@@ -4249,3 +4249,103 @@ test("delta review fixes: clock skew avoids 1s loop, POST backoff survives GET c
 
   ui.api.dispose();
 });
+
+test("risk notice opens once, defers on Later or Escape and gates only creation and enabling", async () => {
+  const data = {...base(), risk_notice: {version: 1, acknowledged: false, terms_url: "https://antigravity.google/terms"},
+    providers: [{id: "disabled", enabled: false, model: "other"}, {id: "enabled", enabled: true, model: "active"}]};
+  const ui = await boot(data);
+  const dialog = ui.get("risk-confirm");
+  assert.equal(dialog.open, true);
+  assert.equal(ui.get("risk-submit").disabled, true);
+  await ui.get("risk-submit").click();
+  assert.equal(ui.requests.length, 0);
+  assert.equal(ui.get("open-add-model").disabled, true);
+  assert.equal(ui.get("apply").disabled, true);
+  const button = label => collectNodes(ui.get("configured")).find(n => n.tag === "button" && n.textContent === label);
+  assert.equal(button("启用").disabled, true);
+  assert.equal(button("停用").disabled, false);
+  ui.get("risk-later").click();
+  assert.equal(dialog.open, false);
+  assert.equal(ui.get("risk-banner").hidden, false);
+  await ui.api.poll();
+  assert.equal(dialog.open, false);
+  ui.get("risk-review").click();
+  assert.equal(dialog.open, true);
+  dialog.dispatch("cancel");
+  await ui.api.poll();
+  assert.equal(dialog.open, false);
+  assert.equal(ui.get("risk-banner").hidden, false);
+  assert.equal(ui.requests.length, 0);
+  ui.get("risk-review").click();
+  const read = ui.get("risk-read");
+  read.checked = true;
+  read.dispatch("change");
+  assert.equal(ui.get("risk-submit").disabled, false);
+  ui.bridge.apiPost = async () => { throw new Error("PRIVATE_DETAILS"); };
+  await ui.get("risk-submit").click();
+  assert.equal(ui.get("risk-error").hidden, false);
+  assert.equal(dialog.open, true);
+  assert.doesNotMatch(ui.get("risk-error").textContent + ui.get("error").textContent, /PRIVATE_DETAILS/);
+  const accepted = {...data, risk_notice: {...data.risk_notice, acknowledged: true}};
+  ui.bridge.apiPost = async (endpoint, body) => {
+    assert.equal(endpoint, "setup/risk-ack");
+    assert.deepEqual(body, {version: 1, accepted: true, csrf: data.csrf});
+    return accepted;
+  };
+  await ui.get("risk-submit").click();
+  assert.equal(dialog.open, false);
+  assert.equal(ui.get("risk-banner").hidden, true);
+  assert.equal(ui.get("open-add-model").disabled, false);
+  assert.equal(button("启用").disabled, false);
+  ui.api.render(accepted);
+  assert.equal(dialog.open, false);
+  assert.equal((await boot(accepted)).get("risk-confirm").open, false);
+});
+
+test("risk terms link is fixed and both languages cover personal use, restrictions and limits", () => {
+  assert.match(html, /href="https:\/\/antigravity\.google\/terms" target="_blank" rel="noopener noreferrer"/);
+  for (let i = 121; i <= 132; i++) assert.ok(zh["ui" + i] && en["ui" + i]);
+  assert.match(zh.ui127, /不能保证账号不被限制或封禁/);
+  assert.match(en.ui125, /verification.*restrict.*disable/);
+  assert.match(en.ui126, /personal use.*own account.*terms and quotas.*share credentials.*high-frequency.*automation.*stop retrying/);
+  assert.match(en.ui127, /limits requests locally.*stops retries.*redacted diagnostics.*cannot guarantee/);
+});
+
+test("traffic summary and redacted risk report handle old snapshots, missing fields and English labels", async () => {
+  const ui = await boot();
+  assert.match(ui.api.buildDiagnosticReport(), /\[请求节流与风险信号（近 24 小时）\]\n- 未知/);
+  const data = monitorPayload();
+  const row = data.instances[0];
+  const cardText = () => collectNodes(ui.get("monitor-instances")).map(node => node.textContent).join("\n");
+  ui.api.renderMonitor(data);
+  assert.match(cardText(), /近 24h 实发 未知 .*风险信号 未知/);
+  assert.match(ui.api.buildDiagnosticReport(), /风险信号=未知/);
+  row.provider_id = "PRIVATE_INSTANCE";
+  row.summary.total_turns = 7;
+  row.summary.traffic = {requests_sent: 5, requests_short_circuited: 2, peak_hourly_requests: 4,
+    cli_retry_turns: 2, max_cli_retry_attempt: 3, fast_abort_turns: 1, risk_signals: []};
+  Object.assign(row.pool, {active_requests: 1, max_concurrent: 2, waiting_callers: 3, max_pending: 16, queue_timeout: 60});
+  ui.api.renderMonitor(data);
+  assert.match(ui.api.buildDiagnosticReport(), /风险信号=无/);
+  row.summary.traffic.risk_signals = [
+    {code: "POLICY", count: 2, first_at: "2026-11-16T00:00:00+00:00", last_at: "2026-11-16T01:00:00Z"},
+    {code: "AUTH", count: 1, first_at: "PRIVATE_TIME", last_at: null, message: "PRIVATE_MESSAGE"},
+  ];
+  ui.api.renderMonitor(data);
+  assert.match(cardText(), /近 24h 实发 5 · 峰值\/时 4 · 重试 2 · 风险信号 3/);
+  const report = ui.api.buildDiagnosticReport();
+  assert.match(report, /实发=5 · 短路=2 · 峰值\/时=4 · 重试轮次=2 · 最大档=3 · 快速中止=1/);
+  assert.match(report, /并发请求=1\/2 · 会话=1\/8 · 等待=3\/16 · 排队超时（秒）=60/);
+  assert.match(report, /风险信号=POLICY × 2 · 首次=2026-11-16T00:00:00Z · 末次=2026-11-16T01:00:00Z/);
+  assert.doesNotMatch(report, /PRIVATE/);
+  ui.get("language-select").value = "en-US";
+  ui.get("language-select").onchange();
+  const section = ui.api.buildDiagnosticReport().split("[Request throttling and risk signals (last 24 hours)]")[1].split("[Persisted failures")[0];
+  assert.match(section, /Sent=5.*Short-circuited=2.*Peak\/hour=4/);
+  assert.match(section, /Risk signal=AUTH × 1 · First=Unknown/);
+  assert.doesNotMatch(section, /[\u4e00-\u9fff]|PRIVATE/);
+  assert.match(cardText(), /Last 24h · Sent 5 .*Risk signals 3/);
+  row.summary.traffic.risk_signals = [{code: "PRIVATE_CODE", count: "PRIVATE_COUNT"}];
+  row.pool.max_pending = "PRIVATE_LIMIT";
+  assert.doesNotMatch(ui.api.buildDiagnosticReport(), /PRIVATE/);
+});

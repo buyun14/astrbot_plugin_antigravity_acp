@@ -6,6 +6,7 @@ import {mountTheme} from "./modules/theme.js";
 import {createClipboard} from "./modules/clipboard.js";
 import {buildDiagnosticReport, mountDiagnosticCopy} from "./modules/diagnostics.js";
 import {mountEnvironment} from "./modules/environment.js";
+import {mountRiskNotice} from "./modules/risk-notice.js";
 import {mountProviders} from "./modules/providers.js";
 import {mountToolPolicy} from "./modules/tool-policy.js";
 import {mountQuota} from "./modules/quota.js";
@@ -26,6 +27,7 @@ export async function mountSetupPage({
   const {copy, copyText, toast, clearFeedback} = createClipboard({document, navigator, $, setTimeout, clearTimeout, store});
   const theme = mountTheme({window, document, $});
   const environment = mountEnvironment({window, dom, store, action, copy, copyText, toast});
+  const risk = mountRiskNotice({dom, store, action});
   const providers = mountProviders({document, Option, dom, store, api, action, showError, recover, copyText});
   const policy = mountToolPolicy({Option, dom, store, api, recover, toast});
   const quota = mountQuota({window, dom, store, api, setTimeout, clearTimeout, recover});
@@ -117,6 +119,7 @@ export async function mountSetupPage({
     if (!data) return;
     const busy = store.actionPending || store.resyncing || data.busy || data.login.busy;
     if (!preserveConnection) setConnection(busy ? "正在同步…" : "已连接 AstrBot", busy ? "busy" : "ok");
+    risk.render();
     environment.renderEnvironment({...data, providers: data.providers ?? []}, busy);
     providers.renderProviders({...data, providers: data.providers ?? []}, busy, {cliChanged});
     policy.renderToolPolicy();
@@ -284,6 +287,7 @@ export async function mountSetupPage({
 
   function onPageHide({persisted = false} = {}) {
     if (store.disposed) return;
+    risk.later();
     store.hide(persisted);
     connecting = null;
     api.cancelPending();

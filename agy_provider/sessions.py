@@ -182,7 +182,8 @@ class Runtime:
         # late result has been consumed. Recovery state lives with the session.
         self.tool_timeouts: dict[str, None] = {}
         self.telemetry = TelemetryTracker(
-            cost_log_enabled=settings.cost_log_enabled, clock=clock
+            cost_log_enabled=settings.cost_log_enabled, clock=clock,
+            emit_line=lambda line: logger.info(line),
         )
         self.failure_guard = FailureGuard(clock=clock)
 
@@ -230,6 +231,11 @@ class Runtime:
             "max_sessions": self.settings.max_sessions,
             "live_processes": live_processes,
             "active_tool_turns": len(self.turns),
+            "waiting_callers": self.callers,
+            "active_requests": self.active_leases,
+            "max_concurrent": self.settings.max_concurrent,
+            "max_pending": self.settings.max_pending,
+            "queue_timeout": self.settings.queue_timeout,
         }
 
     def record_tool_outcome(self, call_id, state):

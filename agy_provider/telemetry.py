@@ -16,8 +16,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from astrbot.api import logger
-
 from .daily_usage import DailyUsage
 from .failure_events import FailureJournal, STOP_REASONS, event_fields, MAX_BYTES, MAX_EVENTS, TTL
 from .turn_history import HISTORY_TTL_SECONDS, MAX_HISTORY_TURNS, TurnHistory
@@ -61,7 +59,7 @@ _VALID_HISTORY_RELATIONS = {
 MONITOR_ERROR_CODES = frozenset("""
 AUTH AUTH_BRIDGE BACKPRESSURE BUSY CANCELLED CLOSED CONFIG EMPTY IMAGE_CAPABILITY
 INPUT INPUT_LIMIT LAUNCH LOGIN_EXPIRED LOGIN_URL MODEL NOT_INSTALLED NO_MODELS
-OUTPUT_LIMIT PERMISSION PROTOCOL RATE_LIMIT QUOTA REGION STARTUP_EXIT STOP TIMEOUT
+OUTPUT_LIMIT PERMISSION PROTOCOL RATE_LIMIT QUOTA REGION POLICY STARTUP_EXIT STOP TIMEOUT
 TOOLS_DISABLED TOOL_ARGUMENTS TOOL_BUDGET TOOL_CANCELLED TOOL_CHOICE
 TOOL_CONCURRENCY TOOL_CONTEXT TOOL_DUPLICATE TOOL_HISTORY TOOL_ID TOOL_PERMISSION
 TOOL_PROTOCOL TOOL_RESULT TOOL_RESULT_LIMIT TOOL_SCHEMA TOOL_SESSION TOOL_STALE
@@ -78,13 +76,13 @@ _turn_history = None
 _last_service = (None, None)
 
 
-def start_diagnostics(root):
+def start_diagnostics(root, *, warn=None):
     global _journal, _daily, _turn_history, _last_service
     stop_diagnostics()
     _last_service = (None, None)
     _journal = FailureJournal(root, MONITOR_ERROR_CODES)
     _daily = DailyUsage(root)
-    _turn_history = TurnHistory(root)
+    _turn_history = TurnHistory(root, warn=warn)
 
 
 def stop_diagnostics():
@@ -135,7 +133,7 @@ def safe_timestamp(value: object) -> str | None:
     try:
         parsed = datetime.fromisoformat(value)
         return parsed.astimezone(timezone.utc).isoformat() if parsed.tzinfo else None
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -246,8 +244,47 @@ def extract_acp_usage(
     )
 
 
-def _emit_json_line(line: str) -> None:
-    logger.info(line)
+RISK_CODES = ("AUTH", "QUOTA", "RATE_LIMIT", "REGION", "POLICY")
+
+
+def _traffic(turns, sent, short_circuited, fast_aborts):
+    # TTL pruning uses a monotonic clock. Align only the chart to UTC wall time.
+    last_hour = int(time.time() // 3600)
+    hourly = [0] * 24
+    attempts = Counter()
+    signals = {}
+    for turn in turns:
+        attempt = turn.get("cli_retry_attempt")
+        if type(attempt) is int and 1 <= attempt <= 999_999_999:
+            attempts[attempt] += 1
+        stamp = safe_timestamp(turn.get("recorded_at"))
+        if stamp and turn.get("request_sent") is True:
+            hour = int(datetime.fromisoformat(stamp).timestamp() // 3600)
+            index = hour - last_hour + 23
+            if 0 <= index < 24:
+                hourly[index] += 1
+        code = turn.get("error_code")
+        if code in RISK_CODES:
+            row = signals.setdefault(code, {
+                "code": code, "count": 0, "first_at": None, "last_at": None,
+            })
+            row["count"] += 1
+            if stamp:
+                row["first_at"] = min(row["first_at"] or stamp, stamp)
+                row["last_at"] = max(row["last_at"] or stamp, stamp)
+
+    return {
+        "window_hours": 24,
+        "requests_sent": sent,
+        "requests_short_circuited": short_circuited,
+        "hourly_requests": hourly,
+        "peak_hourly_requests": max(hourly),
+        "cli_retry_turns": sum(n for level, n in attempts.items() if level > 1),
+        "cli_retry_attempts": {str(level): attempts[level] for level in sorted(attempts)},
+        "max_cli_retry_attempt": max(attempts, default=None),
+        "fast_abort_turns": fast_aborts,
+        "risk_signals": [signals[code] for code in RISK_CODES if code in signals],
+    }
 
 
 @dataclass
@@ -355,8 +392,8 @@ class TurnMeter:
             self.context = context.summary()
         guard = getattr(client, "text_guard", None)
         retries = getattr(guard, "retries", None)
-        code = getattr(retries, "fast_fail_code", "")
-        self.fast_abort_reason = code if code in {"QUOTA", "RATE_LIMIT", "AUTH"} else None
+        code = getattr(retries, "fast_fail_code", "") or getattr(guard, "terminal_error_code", "")
+        self.fast_abort_reason = code if code in RISK_CODES else None
         if getattr(client, "prompt_sent", False):
             self.permission_denial_count = _valid_nonneg_int(getattr(client, "permission_denial_count", None))
             self.filtered_notice_count = _valid_nonneg_int(getattr(guard, "filtered_count", None))
@@ -584,10 +621,12 @@ class TelemetryTracker:
         self,
         *,
         cost_log_enabled: bool = False,
+        emit_line: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         secret: bytes | None = None,
     ):
         self.cost_log_enabled = bool(cost_log_enabled)
+        self.emit_line = emit_line
         self.clock = clock
         self._secret = secret if secret is not None else secrets.token_bytes(32)
         self.history: deque[dict] = deque(maxlen=MAX_HISTORY_TURNS)
@@ -679,7 +718,8 @@ class TelemetryTracker:
             line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
             self.emitted_lines.append(line)
             self._emitted_times.append(self.clock())
-            _emit_json_line(line)
+            if self.emit_line is not None:
+                self.emit_line(line)
 
     def _safe_turns(self, limit: int, *, max_limit: int, now: float | None = None) -> list[dict]:
         """最新记录在前；严格白名单裁剪并按时间窗口过滤，绝不暴露原始历史。"""
@@ -733,7 +773,7 @@ class TelemetryTracker:
     def monitor_summary(self, *, now: float | None = None) -> dict:
         """Use /agy cost denominators, preserving unknown token buckets as null."""
         stats = self.summarize(now=now)
-        keys = ("total_turns", "request_sent_turns", "reuse_rate", "cache_token_ratio",
+        keys = ("traffic", "total_turns", "request_sent_turns", "reuse_rate", "cache_token_ratio",
                 "unavailable_usage_turns", "reported_usage_turns", "missing_cache_field_turns",
                 "total_input_other", "total_input_cached", "total_output")
         result = {key: stats[key] for key in keys}
@@ -878,10 +918,12 @@ class TelemetryTracker:
             elif turn["request_sent"]:
                 group["unknown"] += 1
 
+        fast_aborts = sum(bool(t.get("fast_abort_reason")) for t in turns)
         return {
+            "traffic": _traffic(turns, len(sent_turns), short_circuited, fast_aborts),
             "groups": list(groups.values()),
             "compaction_turns": sum(bool(t.get("upstream_compaction_detected")) for t in turns),
-            "fast_abort_turns": sum(bool(t.get("fast_abort_reason")) for t in turns),
+            "fast_abort_turns": fast_aborts,
             "total_turns": total,
             "request_sent_turns": len(sent_turns),
             "short_circuited_turns": short_circuited,

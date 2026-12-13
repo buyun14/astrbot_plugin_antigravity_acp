@@ -362,6 +362,10 @@ class AgyProvider(Provider):
             elif isinstance(exc, AgyError):
                 exit_status = "error"
                 exit_code = exc.code
+                if exc.code in {"POLICY", "REGION"}:
+                    exc.no_retry = True
+                if exc.code == "POLICY":
+                    exc.no_fallback = True
                 # 部分交付后明确报错，并禁止本 Provider 及遵守 no_retry 的调用方重放。
                 if meter.replay_blocked or turn_ctx.prior_delivery:
                     exc.no_retry = True

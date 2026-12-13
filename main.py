@@ -284,7 +284,7 @@ class AgyProviderPlugin(Star):
             except Exception:
                 logger.warning("AGY 模型来源关联保存失败；已有模型仍可使用，请在插件面板重新保存模型。")
         data_root = plugin_data_root()
-        start_diagnostics(data_root)
+        start_diagnostics(data_root, warn=logger.warning)
         # Startup: ProviderManager.initialize follows plugin initialization.
         # Hot reload / re-enable: restore only instances this plugin removed.
         restore_ids = getattr(manager, RESTORE_IDS, set())

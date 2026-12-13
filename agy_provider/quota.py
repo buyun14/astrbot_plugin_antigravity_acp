@@ -25,10 +25,10 @@ OFFICIAL_QUOTA_MIN_VERSION = (1, 5, 22)
 CACHE_TTL_SECONDS = 60
 RETRY_COOLDOWN_SECONDS = 60
 MAX_RETRY_COOLDOWN_SECONDS = 300
-MANUAL_RETRY_ERRORS = {"AUTH", "NOT_INSTALLED", "PERMISSION", "UNSUPPORTED"}
+MANUAL_RETRY_ERRORS = {"AUTH", "POLICY", "REGION", "NOT_INSTALLED", "PERMISSION", "UNSUPPORTED"}
 MANUAL_RETRY_CODES = MANUAL_RETRY_ERRORS | {"ENV_CHANGED", "CLI_CHANGED"}
 CONNECTION_ERRORS = {"PROXY", "PROXY_AUTH", "NETWORK", "TLS"}
-QUERY_DIAGNOSTICS = CONNECTION_ERRORS | {"TIMEOUT", "AUTH"}
+QUERY_DIAGNOSTICS = CONNECTION_ERRORS | {"TIMEOUT", "AUTH", "POLICY", "REGION"}
 UNSUPPORTED_MARKERS = ("flags provided but not defined", "unknown command", "unknown flag")
 EXPLICIT_SIGN_IN_MARKERS = (
     "accounts.google.com/o/oauth2/auth?",
@@ -47,7 +47,7 @@ def _has_explicit_sign_in(text):
     )
 
 MESSAGES = {
-    **{code: classified_error(code).public_message for code in CONNECTION_ERRORS},
+    **{code: classified_error(code).public_message for code in CONNECTION_ERRORS | {"POLICY", "REGION"}},
     "AUTH": AUTH_HINT,
     "TIMEOUT": "额度查询超时。",
     "NOT_INSTALLED": "未找到配置的 AGY CLI。",

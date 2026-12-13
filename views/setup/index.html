@@ -29,6 +29,10 @@
     </header>
 
     <div id="error" class="alert alert-error" role="alert" hidden></div>
+    <div id="risk-banner" class="alert alert-warn alert-row" role="status" hidden>
+      <span data-i18n="ui121">创建或启用 ACP 实例前，请先确认账号风险。</span>
+      <button id="risk-review" class="btn btn-sm" type="button" data-i18n="ui122">查看并确认</button>
+    </div>
     <div id="route-alert" class="alert alert-error alert-row" role="alert" hidden></div>
     <div id="drift-alert" class="alert alert-warn alert-row" role="status" hidden></div>
     <div id="command-scope-alert" class="alert alert-warn" role="status" hidden></div>
@@ -415,6 +419,23 @@
         </div>
       </section>
     </div>
+
+    <dialog id="risk-confirm" class="card session-dialog" aria-labelledby="risk-title">
+      <h2 id="risk-title" data-i18n="ui123">账号风险与使用边界</h2>
+      <a href="https://antigravity.google/terms" target="_blank" rel="noopener noreferrer" data-i18n="ui124">阅读 Google 官方服务条款（新窗口）</a>
+      <p data-i18n="ui125">使用 ACP 接入第三方应用时，Google 可能要求验证身份、限制使用或停用账号。</p>
+      <p data-i18n="ui126">建议仅供个人使用。请使用本人账号，遵守服务条款和配额，不共享凭据，不高频请求或滥用自动化。出现验证或限制提示时，请停止重试，在官方客户端核对账号状态。</p>
+      <p class="hint-text" data-i18n="ui127">插件提供本地限流、停止重试和脱敏诊断，但不能保证账号不被限制或封禁。</p>
+      <label class="checkbox">
+        <input id="risk-read" type="checkbox">
+        <span data-i18n="ui128">我已阅读并理解上述风险</span>
+      </label>
+      <div id="risk-error" role="alert" class="alert alert-error" data-i18n="ui131" hidden>未能保存确认，请刷新页面核对状态后再试。</div>
+      <div class="modal-foot">
+        <button id="risk-later" class="btn btn-ghost" type="button" data-i18n="ui129">稍后</button>
+        <button id="risk-submit" class="btn btn-primary" type="button" disabled data-i18n="ui130">确认</button>
+      </div>
+    </dialog>
 
     <dialog id="session-confirm" class="card session-dialog" aria-labelledby="session-confirm-text">
       <p id="session-confirm-text" data-i18n="ui110">释放这个 ACP 会话。下次消息将依据 AstrBot 历史重新建立连接。</p>

@@ -13,6 +13,9 @@ const RESET_BUFFER_MS = 2000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const TRANSIENT_CLIENT_STOP_CODES = new Set(["CLOSED", "CSRF_EXPIRED", "LOGIN_BUSY", "CONFIG", "UNSUPPORTED"]);
 const QUERY_METHODS = ["usage_subcommand", "legacy_slash_usage", "unsupported"];
+const MANUAL_RETRY_CODES = new Set([
+  "AUTH", "REGION", "POLICY", "NOT_INSTALLED", "PERMISSION", "UNSUPPORTED", "ENV_CHANGED", "CLI_CHANGED",
+]);
 const RETRY_MODES = ["none", "cooldown", "manual"];
 
 function extractQuotaDiag(raw) {
@@ -104,7 +107,7 @@ export function mountQuota({window, dom: {$, badge, el}, store, api, setTimeout,
     const queryMethod = QUERY_METHODS.includes(raw.query_method) ? raw.query_method : "unknown";
     const retryMode = RETRY_MODES.includes(raw.retry_mode)
       ? raw.retry_mode
-      : errorCode === "AUTH" || errorCode === "UNSUPPORTED" || errorCode === "NOT_INSTALLED" || errorCode === "PERMISSION" || errorCode === "ENV_CHANGED" || errorCode === "CLI_CHANGED"
+      : MANUAL_RETRY_CODES.has(errorCode)
         ? "manual"
         : errorCode ? "cooldown" : "none";
     const retryAfter = typeof raw.retry_after_seconds === "number" && Number.isFinite(raw.retry_after_seconds) && raw.retry_after_seconds >= 0
@@ -159,7 +162,7 @@ export function mountQuota({window, dom: {$, badge, el}, store, api, setTimeout,
     const meta = quotaSnapshot ? extractQuotaMeta(quotaSnapshot) : quotaMeta;
     const errorCode = quotaSnapshot?.error?.code ?? quotaDiagSnapshot?.error_code;
     if (meta?.retry_mode === "manual") return true;
-    return ["AUTH", "NOT_INSTALLED", "PERMISSION", "UNSUPPORTED", "ENV_CHANGED", "CLI_CHANGED"].includes(errorCode);
+    return MANUAL_RETRY_CODES.has(errorCode);
   }
 
   function clearAutoTimers() {

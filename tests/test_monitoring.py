@@ -160,7 +160,7 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
             patch("agy_provider.sessions.Runtime.launch_info", side_effect=AssertionError("AGY request")),
             patch("agy_provider.transport.AcpClient.request", side_effect=AssertionError("AGY request")),
             patch("agy_provider.probe.probe", side_effect=AssertionError("probe")),
-            patch("agy_provider.telemetry.logger.info") as log,
+            patch("agy_provider.sessions.logger.info") as log,
         ):
             response = await self.service.handle()
             self.assertEqual(response["status_code"], 200)
@@ -201,12 +201,20 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
                     "recent_turns",
                 },
             )
-            self.assertEqual(set(a["pool"]), {"active_sessions", "max_sessions", "live_processes", "active_tool_turns"})
+            self.assertEqual(set(a["pool"]), {
+                "active_sessions", "max_sessions", "live_processes", "active_tool_turns",
+                "waiting_callers", "active_requests", "max_concurrent", "max_pending", "queue_timeout"})
             self.assertEqual(a["pool"]["live_processes"], 1)
             self.assertEqual(set(a["summary"]), {
                 "total_turns", "request_sent_turns", "success_turns", "failed_turns", "reuse_rate",
                 "cache_token_ratio", "unavailable_usage_turns", "reported_usage_turns",
-                "missing_cache_field_turns", "total_input_other", "total_input_cached", "total_output", "rebuild_reasons", "rebuild_summary"})
+                "missing_cache_field_turns", "total_input_other", "total_input_cached", "total_output", "rebuild_reasons", "rebuild_summary", "traffic"})
+            self.assertEqual(a["summary"]["traffic"]["requests_sent"], 25)
+            self.assertEqual(a["summary"]["traffic"]["risk_signals"][0]["count"], 25)
+            self.assertEqual(a["pool"]["active_requests"], 0)
+            self.assertEqual(a["pool"]["waiting_callers"], 0)
+            for key in ("max_concurrent", "max_pending", "queue_timeout"):
+                self.assertEqual(a["pool"][key], getattr(one.settings, key))
             self.assertEqual(a["summary"]["request_sent_turns"], 25)
             self.assertEqual(a["summary"]["unavailable_usage_turns"], 25)
             self.assertEqual(a["summary"]["failed_turns"], 25)
@@ -240,7 +248,7 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(turns[0]["content_429_candidate"], {
                 "system_hash8": "1234abcd", "system_bytes": 42, "has_output": False, "attempt": 2})
             encoded = json.dumps(data)
-            for forbidden in (secret, '"prompt"', '"system"', '"session_key"', '"native_session_tag"', '"tool_schema"', '"arguments"'):
+            for forbidden in (secret, '"messages"', '"token"', '"account"', '"email"', '"prompt"', '"system"', '"session_key"', '"native_session_tag"', '"tool_schema"', '"arguments"'):
                 self.assertNotIn(forbidden, encoded)
             turns[0]["cache_fields_present"]["cachedReadTokens"] = True
             self.assertFalse(one.runtime.telemetry.history[-1]["cache_fields_present"]["cachedReadTokens"])

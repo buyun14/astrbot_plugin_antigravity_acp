@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import json
 import os
@@ -14,7 +15,7 @@ from tests.test_tools_mode import _load_provider_module
 
 from agy_provider.config import Settings
 from agy_provider.errors import AgyError
-from agy_provider.failure_guard import FailureGuard
+from agy_provider.failure_guard import FailureGuard, ProbeLease
 from agy_provider.messages import digest, normalize
 from agy_provider.process import LaunchInfo, launch_args as real_launch_args
 from agy_provider.sessions import Runtime
@@ -52,33 +53,124 @@ class FailureGuardTests(unittest.IsolatedAsyncioTestCase):
             mod = importlib.import_module("agy_provider.provider")
             self.addCleanup(mod.configure, mod._settings)
             mod.configure(Settings(auth_bridge=False))
-            provider = mod.AgyProvider({"id": "issue104", "model": "gemini-test"}, {})
-            self.addAsyncCleanup(provider.terminate)
-            for scenario, prefix in (
-                ("terminal-region", ""),
-                ("terminal-region-after-text", "partial answer\n"),
+            for scenario, prefix, code in (
+                ("terminal-region", "", "REGION"),
+                ("terminal-region-after-text", "partial answer\n", "REGION"),
+                ("terminal-policy", "", "POLICY"),
+                ("terminal-policy-failed", "", "POLICY"),
+                ("terminal-verification", "", "AUTH"),
             ):
                 with self.subTest(scenario=scenario):
+                    provider = mod.AgyProvider({"id": scenario, "model": "gemini-test"}, {})
+                    self.addAsyncCleanup(provider.terminate)
+                    blocked = bool(prefix) or code != "REGION"
                     launch.return_value = [sys.executable, str(FIXTURE), scenario]
                     chunks = []
                     with self.assertRaises(AgyError) as caught:
                         async for chunk in provider.text_chat_stream(prompt="hello", session_id=scenario):
                             chunks.append(chunk.completion_text)
                     self.assertEqual("".join(chunks), prefix)
-                    self.assertEqual(caught.exception.code, "REGION")
-                    self.assertIs(caught.exception.no_retry, bool(prefix))
-                    self.assertIs(caught.exception.no_fallback, bool(prefix))
+                    self.assertEqual(caught.exception.code, code)
+                    self.assertIs(caught.exception.no_retry, True)
+                    self.assertIs(caught.exception.no_fallback, blocked)
                     telemetry = provider.runtime.telemetry
                     record = telemetry.history[-1]
                     self.assertEqual(record["status"], "error")
-                    self.assertEqual(record["error_code"], "REGION")
-                    self.assertEqual(telemetry.safe_recent_turns(1)[0]["error_code"], "REGION")
-                    self.assertEqual(record["stop_reason"], "end_turn")
+                    self.assertEqual(record["error_code"], code)
+                    self.assertEqual(telemetry.safe_recent_turns(1)[0]["error_code"], code)
+                    self.assertEqual(record["stop_reason"], "failed" if scenario.endswith("-failed") else "end_turn")
                     self.assertEqual(record["filtered_notice_count"], 1)
                     self.assertIs(record["body_seen"], bool(prefix))
-                    self.assertIs(record["fallback_allowed"], not prefix)
+                    self.assertIs(record["fallback_allowed"], not blocked)
                     self.assertNotIn("User location", json.dumps(record))
-            self.assertEqual(len(self._read_prompts()), 2)
+                    self.assertEqual(record["fast_abort_reason"], code)
+                    if code == "AUTH":
+                        self.assertTrue((await provider.runtime.failure_guard.check(
+                            (scenario, "gemini-test"), "other")).allowed)
+                        continue
+                    launches = launch.call_count
+                    with self.assertRaises(AgyError) as cooldown:
+                        await provider.text_chat(prompt="other", session_id="another")
+                    self.assertEqual(cooldown.exception.code, code)
+                    self.assertTrue(cooldown.exception.no_retry)
+                    self.assertIs(cooldown.exception.no_fallback, code == "POLICY")
+                    self.assertGreater(cooldown.exception.retry_after, 0)
+                    self.assertEqual(launch.call_count, launches)
+                    short = telemetry.history[-1]
+                    self.assertEqual(short["status"], "short_circuited")
+                    self.assertFalse(short["request_sent"])
+                    self.assertIs(short["fallback_allowed"], code != "POLICY")
+            self.assertEqual(len(self._read_prompts()), 5)
+
+    async def test_policy_during_session_open_starts_cooldown_before_prompt(self):
+        runtime = Runtime(Settings(auth_bridge=False), self.root)
+        self.addAsyncCleanup(runtime.close)
+        request = normalize([], "test", "", [], 160000)
+        with (
+            patch.dict(os.environ, {"AGY_TEST_LOG": str(self.log_path)}),
+            patch("agy_provider.sessions.discover", AsyncMock(
+                return_value=LaunchInfo("fake", "agy 1.5.30", False))),
+            patch("agy_provider.sessions.launch_args",
+                  return_value=[sys.executable, str(FIXTURE), "policy-on-open"]) as launch,
+        ):
+            for status in ("error", "short_circuited"):
+                with self.assertRaises(AgyError) as caught:
+                    async for _ in runtime.stream(request, "s", "gemini-test", "low", provider_id="p"):
+                        self.fail()
+                self.assertEqual(caught.exception.code, "POLICY")
+                self.assertTrue(caught.exception.no_retry and caught.exception.no_fallback)
+                self.assertEqual(runtime.telemetry.history[-1]["status"], status)
+                self.assertFalse(runtime.telemetry.history[-1]["fallback_allowed"])
+            launch.assert_called_once()
+            self.assertEqual(self._read_prompts(), [])
+
+    async def test_risk_cooldown_zero_and_queued_recheck(self):
+        runtime = Runtime(Settings(auth_bridge=False), self.root)
+        self.addAsyncCleanup(runtime.close)
+        guard = runtime.failure_guard
+        scope = ("p", "gemini-test")
+        for code in ("REGION", "POLICY"):
+            guard.record_failure(scope, None, code, origin_turn_id="one", quota_ttl=0)
+            self.assertTrue((await guard.check(scope, None)).allowed)
+        request = normalize([], "test", "", [], 160000)
+
+        async def queued():
+            async for _ in runtime.stream(request, "waiting", "gemini-test", "low", provider_id="p"):
+                self.fail()
+
+        with patch.object(runtime, "open", side_effect=AssertionError):
+            async with runtime.lease("waiting", False):
+                task = asyncio.create_task(queued())
+                await asyncio.sleep(0)
+                self.assertEqual(runtime.pool_stats()["waiting_callers"], 1)
+                self.assertEqual(runtime.pool_stats()["active_requests"], 1)
+                guard.record_failure(scope, None, "POLICY", origin_turn_id="two")
+                self.assertTrue((await guard.check(scope, None, quota_ttl=0)).allowed)
+                self.assertTrue((await guard.check(("p", "other"), None)).allowed)
+            with self.assertRaises(AgyError) as caught:
+                await task
+        self.assertEqual(caught.exception.code, "POLICY")
+        self.assertTrue(caught.exception.no_fallback)
+        self.assertFalse(runtime.telemetry.history[-1]["request_sent"])
+
+    async def test_new_policy_cooldown_supersedes_old_probe_and_concurrent_limit(self):
+        now = [0]
+        guard = FailureGuard(clock=lambda: now[0])
+        scope = ("p", "m")
+        guard.record_failure(scope, None, "REGION", origin_turn_id="first")
+        now[0] += 60
+        lease = ProbeLease(guard, (await guard.check(scope, None)).half_open_scope)
+        self.assertTrue(lease.current)
+        guard.record_failure(scope, None, "POLICY", origin_turn_id="next")
+        guard.record_failure(scope, None, "RATE_LIMIT", origin_turn_id="late")
+        self.assertFalse(lease.current)
+        now[0] += 10
+        result = await guard.check(scope, None)
+        self.assertEqual((result.code, result.retry_after), ("POLICY", 50))
+        now[0] += 50
+        self.assertTrue((await guard.check(scope, None)).allowed)
+        lease.release()
+        self.assertFalse((await guard.check(scope, None)).allowed)
 
     async def test_empty_first_executes_once_duplicate_zero_and_recovers_after_ttl(self):
         now = [100.0]

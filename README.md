@@ -55,10 +55,11 @@
 | 提供 WebUI 设置向导、运行监控、额度查询与会话管理 | 登录凭证由官方客户端管理 |
 | 独立会话目录、进程清理与工具防重放 | CLI 内置终端、写文件和浏览器操作保持禁用 |
 
-> [!WARNING]
-> **账号风控与封号风险提示**
-> - Google 允许通过受支持的接口接入官方 Antigravity，但接入聊天机器人仍可能触发上游限流、权益收回或账号限制。具体规则见 [Google 附加服务条款](https://antigravity.google/terms) 与 [官方 FAQ](https://antigravity.google/docs/faq/)。
-> - 建议个人自用，避免公开共享账号或高频并发，谨慎使用主力账号。相关反馈集中记录在 [Issue #62](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/62)。
+## 账号风险与使用边界
+
+Google 允许通过受支持的 ACP 接口接入第三方应用，账号仍可能被要求验证、限流、限制或停用。请阅读 [Google 官方条款](https://antigravity.google/terms) 和 [官方 FAQ](https://antigravity.google/docs/faq/)。建议仅用本人账号自用，遵守配额，不共享凭据，不高频调用或滥用自动化。遇到验证或限制提示请停止重试，在官方客户端核对账号状态。
+
+**首次在 WebUI 创建或启用实例前，需阅读并主动确认风险说明。** 选择「稍后」可从页顶重新打开，已有实例仍可聊天。插件提供本地节流、明确受限后的自动重试拦截和脱敏诊断，无法保证账号不被限制或封禁。参见[使用与申诉诊断](docs/security-hygiene.md#账号风险限流与申诉诊断)及[社区反馈 #62](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/62)。
 
 ---
 

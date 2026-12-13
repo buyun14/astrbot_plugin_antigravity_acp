@@ -146,31 +146,28 @@ def validate_recovery_gate(runtime, session, state: TurnExecutionState, hooks: T
     session.timed_out_tool = None
 
 
-async def check_empty_dedupe(runtime, state: TurnExecutionState):
-    """对非续轮请求再次检查 EMPTY 去重，并结算短接请求。"""
-    if not state.continuation and state.provider_id:
-        check = await runtime.failure_guard.check_empty_only(
-            (state.provider_id, state.model),
-            state.request_fingerprint,
-            state.logical_request_id,
-            session_key=state.key,
-            empty_ttl=runtime.settings.empty_dedupe_ttl,
-            continuation=state.continuation,
-        )
-        if not check.allowed:
-            if state.claimed_half_open:
-                state.claimed_half_open.release()
-            state.claimed_half_open = None
-            state.local_meter.origin_turn_id = check.origin_turn_id
-            state.local_meter.finish(status="short_circuited", error_code="EMPTY")
-            raise AgyError(
-                "EMPTY",
-                f"AGY 短期抑制重复 EMPTY 请求（origin_turn_id={check.origin_turn_id}，"
-                f"请约 {check.retry_after} 秒后再试）。",
-                retry_after=check.retry_after,
-                origin_turn_id=check.origin_turn_id,
-                no_retry=True,
-            )
+async def recheck_failures(runtime, state: TurnExecutionState):
+    """排队期间同模型可能进入冷却。不要重复领取半开资格或阻塞工具结果。"""
+    if state.continuation or not state.provider_id:
+        return
+    meter = state.local_meter
+    owns_probe = state.claimed_half_open and state.claimed_half_open.current
+    check = await runtime.failure_guard.check(
+        (state.provider_id, state.model),
+        state.request_fingerprint,
+        state.logical_request_id,
+        session_key=state.key,
+        empty_ttl=runtime.settings.empty_dedupe_ttl,
+        quota_ttl=0 if owns_probe or meter.tool_result_supplied else runtime.settings.quota_cooldown,
+    )
+    if not check.allowed:
+        error = check.rejection()
+        meter.origin_turn_id = error.origin_turn_id
+        meter.no_fallback |= error.no_fallback
+        meter.finish(status="short_circuited", error_code=error.code)
+        raise error
+    if check.half_open_scope:
+        state.claimed_half_open = ProbeLease(runtime.failure_guard, check.half_open_scope)
 
 
 async def prepare_turn_prompt(runtime, session, state: TurnExecutionState, hooks: TurnHooks):
@@ -371,9 +368,9 @@ def finalize_turn_done(runtime, session, state: TurnExecutionState, hooks: TurnH
         and state.context.transient_data not in (None, "")
         and not state.context.clear_transient
     )
-    if state.provider_id:
+    # A concurrent success must not clear a newer restriction.
+    if state.claimed_half_open and state.claimed_half_open.current:
         runtime.failure_guard.record_success((state.provider_id, state.model))
-    if state.claimed_half_open:
         state.claimed_half_open.consume()
     state.completed = True
     state.local_meter.finish(status="ok")
@@ -392,7 +389,7 @@ def settle_turn_exit(runtime, session, state: TurnExecutionState, hooks: TurnHoo
     # 部分输出或取消的轮次不能成为可复用的历史前缀。
     short_circuited = (
         isinstance(state.failure_exc, AgyError) and state.failure_exc.no_retry
-        and not state.local_meter.request_sent
+        and state.local_meter.finished and not state.local_meter.request_sent
     )
     if short_circuited:
         if state.claimed_half_open:
@@ -537,7 +534,7 @@ async def run_stream_turn(
         validate_recovery_gate(runtime, session, state, hooks)
         local_meter.bind_session(session)
         try:
-            await check_empty_dedupe(runtime, state)
+            await recheck_failures(runtime, state)
             await prepare_turn_prompt(runtime, session, state, hooks)
             if state.omitted:
                 yield Event("history_trimmed", result={"omitted_messages": state.omitted})

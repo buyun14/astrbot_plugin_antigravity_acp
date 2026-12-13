@@ -55,9 +55,12 @@ AstrBot 可在一条 `role=tool` 结果后附一条图片 `role=user` 消息。�
 
 [system_prompt.py](../agy_provider/system_prompt.py) 在请求规范化后处理稳定 system。先锚定完整 Safe Mode 规则列表，定点等义改写已知第 4 条（#19）；再移除已知本地能力的完整块或精确独占行（#14）。未知结构中的已知精确声明行仍适用第二步。保留其余人格、历史及可信 transient。4.30 的文案识别范围见[兼容登记](compatibility.md)。
 
-[notices.py](../agy_provider/notices.py) 有界识别 CLI 告警。[FailureGuard](../agy_provider/failure_guard.py) 仅对 `QUOTA` / `RATE_LIMIT` 按 `(provider_id, model)` 冷却。`EMPTY` 优先按 `(provider_id, "req", logical_request_id)` 去重，否则按 `(provider_id, "sess", session_key, request_fingerprint)`，缺少有效键则不去重。`content_429_candidate` 仅记录脱敏哈希、大小、输出标记与 attempt，可出现在已有输出的轮次，无法归因到上游内容过滤或账号额度。见 [429 排障](troubleshooting.md#rate_limit--quota-与-14)。
+[notices.py](../agy_provider/notices.py) 有界识别 CLI 告警。[FailureGuard](../agy_provider/failure_guard.py) 对 `QUOTA`、`RATE_LIMIT`、`REGION`、`POLICY` 按 `(provider_id, model)` 冷却。新请求在入口和取得租约后检查。明确验证要求（`AUTH`）和 `POLICY` 同时禁止重试与 fallback，`AUTH` 不冷却。`REGION` 禁止重试，保留原 fallback 边界。`EMPTY` 优先按 `(provider_id, "req", logical_request_id)` 去重，否则按 `(provider_id, "sess", session_key, request_fingerprint)`，缺少有效键则不去重。`content_429_candidate` 仅记录脱敏哈希、大小、输出标记与 attempt，可出现在已有输出的轮次，无法归因到上游内容过滤或账号额度。见 [429 排障](troubleshooting.md#rate_limit--quota-与-14)。
 
 ## 用量、认证与 WebUI
+
+- [onboarding.py](../agy_provider/onboarding.py) 启动时读取插件目录下的 `risk-ack.json`。管理员在 WebUI 主动确认后，同目录临时文件通过原子替换保存版本与 UTC 时间。此状态只控制设置页创建、启用入口，不进入聊天路径。
+- [telemetry.py](../agy_provider/telemetry.py) 在 `summarize()` 从现有 24 小时历史计算 `traffic`。[host_registry.py](../agy_provider/host_registry.py) 通过 `monitor_summary()` 和 `pool_stats()` 投影每实例汇总与实时并发，不新增存储或后台采集。会话运行时和插件入口分别传入用量日志与存储降级警告回调。
 
 - [auth.py](../agy_provider/auth.py) 只核验认证源元数据并链接单文件。源缺失可尝试原生认证，已有不安全文件报 `AUTH_BRIDGE`。[login.py](../agy_provider/login.py) 按发起者返回临时授权信息，将单行 code 交给官方 CLI。登录退出成功后仍需 [probe.py](../agy_provider/probe.py) 验证握手、会话与目录。
 - [onboarding.py](../agy_provider/onboarding.py) 管理检测、缓存和宿主模型保存，[routing.py](../agy_provider/routing.py) 读取及修复路由。端点见[模型管理](api.md#模型管理与路由)。
@@ -69,7 +72,7 @@ AstrBot 可在一条 `role=tool` 结果后附一条图片 `role=user` 消息。�
 
 | 层级 | 包含模块 | 依赖约束与状态所有权 |
 | --- | --- | --- |
-| 纯逻辑叶模块 | `tool_schema`、`tool_snapshot`、`session_policy`、`messages`、`schema_formats`、`schema_regex`、`errors`、`config`、`builtin_tools`、`context_usage` | 零 `astrbot` 与运行时依赖；仅承担 Schema 校验、目录快照、历史复用决策与报文规范化。 |
+| 纯逻辑叶模块 | `tool_schema`、`tool_snapshot`、`session_policy`、`messages`、`schema_formats`、`schema_regex`、`errors`、`notices`、`telemetry`、`config`、`builtin_tools`、`context_usage` | 零 `astrbot` 与运行时依赖；负责 Schema 校验、目录快照、历史复用决策、报文规范化、通知分类和诊断汇总。 |
 | 核心运行时层 | `tools`、`transport`、`tool_turn`、`turn_runner`、`sessions` | 不反向依赖宿主适配或 WebUI 模块，`astrbot` 仅限 `logger`；权限与观察账本归 `ToolBroker`，单轮状态与清理归 `turn_runner`，会话池与启动管理归 `sessions`。 |
 | 宿主适配与管理层 | `host_registry`、`host_turn`、`provider`、`host_compat`、`onboarding`、`monitoring`、`session_admin`、`routing`、`main` | 不再对 `provider` 做循环懒导入；宿主输入标准化归 `host_turn`，`LLMResponse` 构造与宿主防重放守卫收敛于 `provider`。 |
 - [telemetry.py](../agy_provider/telemetry.py) 区分 `reported`（取得 usage）、`not_sent`（未发模型 prompt，可记零）、`unavailable`（已发出，缺失量保持 `null`）。[monitoring.py](../agy_provider/monitoring.py) 只读本地快照，[quota.py](../agy_provider/quota.py) 是独立的官方 CLI 额度查询服务：CLI ≥ 1.5.22 使用官方子命令 `agy usage --json`，CLI 1.5.17～1.5.21 保留兼容旧版 `-p "/usage"`，统一投影结构并支持 60s 缓存、singleflight 并发合并、指数退避冷却与重置边界复核。
@@ -84,7 +87,7 @@ CLI 发现时，版本与帮助各自的 stdout/stderr 读取上限为每流 64 
 
 ### 设置页前端模块
 
-[views/setup/](../views/setup/) 直接分发原生 HTML/CSS/JS，无需构建工具。[index.html](../views/setup/index.html) 以 `type="module"` 加载 [app.js](../views/setup/app.js)，由 `mountSetupPage()` 装配模块、协调切页、轮询与页面生命周期。[modules/](../views/setup/modules/) 中的 `state.js`、`dom.js`、`theme.js`、`api.js`、`clipboard.js` 和 `formatters.js` 提供共享状态、DOM、主题、bridge 请求、复制和格式化。功能模块为 `providers.js`、`tool-preview.js`、`tool-policy.js`、`environment.js`、`quota.js`、`monitor.js`、`sessions.js`、`turn-history.js`、`daily-usage.js` 和 `diagnostics.js`。`tool-preview.js` 根据已加载的实例配置展示能力，切换实例不会提交更改。`tool-policy.js` 负责全局策略草稿和保存。语法与交互检查见[定向回归](testing.md#定向回归)。
+[views/setup/](../views/setup/) 直接分发原生 HTML/CSS/JS，无需构建工具。[index.html](../views/setup/index.html) 以 `type="module"` 加载 [app.js](../views/setup/app.js)，由 `mountSetupPage()` 装配模块、协调切页、轮询与页面生命周期。[modules/](../views/setup/modules/) 中的 `state.js`、`dom.js`、`theme.js`、`api.js`、`clipboard.js` 和 `formatters.js` 提供共享状态、DOM、主题、bridge 请求、复制和格式化。功能模块为 `risk-notice.js`、`providers.js`、`tool-preview.js`、`tool-policy.js`、`environment.js`、`quota.js`、`monitor.js`、`sessions.js`、`turn-history.js`、`daily-usage.js` 和 `diagnostics.js`。`tool-preview.js` 根据已加载的实例配置展示能力，切换实例不会提交更改。`tool-policy.js` 负责全局策略草稿和保存。语法与交互检查见[定向回归](testing.md#定向回归)。
 
 设置页通过 `AstrBotPluginView` 调用相对接口，不访问父页面 DOM 或 Dashboard token，本地存储仅用于非敏感界面偏好（主题、语言及支持新版官方额度查询时的自动刷新开关与间隔）。默认页为运行监控，其余为模型管理、环境与认证、工具权限。受限 iframe 的复制降级见[排障](troubleshooting.md#工具图片与监控)。
 

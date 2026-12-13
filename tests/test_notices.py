@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from agy_provider.config import Settings
 from agy_provider.errors import AgyError, remote_error
@@ -16,6 +16,57 @@ class NoticeTests(unittest.TestCase):
             self.assertEqual(guard.end_segment(), "")
         self.assertEqual(caught.exception.code, code)
         self.assertEqual(guard.filtered_count, 1)
+        return caught.exception
+
+    def test_error_prefix_on_terminal_notices(self):
+        for body, code in (
+            ("Account suspended", "POLICY"),
+            ("Verification Required", "AUTH"),
+            ("INTERNAL (code 500): failure", "UPSTREAM"),
+        ):
+            for marker in ("⚠", "⚠️"):
+                text = f"{marker} Error: {body}\r\n"
+                with self.subTest(body=body, marker=marker):
+                    error = self.assert_terminal(text, code)
+                    if code in {"POLICY", "AUTH"}:
+                        self.assertTrue(error.no_retry)
+
+    def test_account_notices_are_complete_bounded_lines(self):
+        for body in (
+            "Your account has been suspended.", "This account has been disabled",
+            "Your account has been restricted", "This account has been deactivated.",
+            "Account suspended", "Account disabled", "Violation of the terms of service",
+            "Violation of our terms of service", "Terms of Service violation.",
+            "Content policy violation", "Abusive usage",
+            "Your account has been suspended for a violation of our terms of service.",
+            "PERMISSION_DENIED (code 403): Account restricted",
+            "Verification Required",
+        ):
+            code = "AUTH" if body == "Verification Required" else "POLICY"
+            for marker in ("⚠", "⚠️"):
+                text = f"\r\n\r\n{marker} {body}\r\n"
+                for chunks in (text, [text.strip()], *([text[:i], text[i:]] for i in range(len(text)))):
+                    with self.subTest(body=body, marker=marker):
+                        error = self.assert_terminal(chunks, code)
+                        self.assertTrue(error.no_retry and error.no_fallback)
+            error = remote_error({"message": body + " PRIVATE"})
+            self.assertEqual(error.code, code)
+            self.assertTrue(error.no_retry and error.no_fallback)
+            self.assertNotIn("PRIVATE", str(error))
+
+        for text in ("⚠ Account suspended is an example", "⚠ Abusive usage. Example",
+                     "Example ⚠ Account disabled", "⚠ Account\nsuspended",
+                     "Your account has been suspended", "⚠ Account disabled" + " " * 4096):
+            for chunks in ([text], text):
+                guard = _AgentTextGuard()
+                self.assertEqual("".join(guard.feed(c) for c in chunks) + guard.end_segment(), text)
+
+    def test_cli_retry_envelopes_abort_on_risk(self):
+        for body, code in (("Account suspended", "POLICY"), ("Verification Required", "AUTH"),
+                           ("User location is not supported", "REGION")):
+            error = self.assert_terminal("⚠ API error (attempt 1): " + body + "\n", code)
+            self.assertTrue(error.no_retry)
+            self.assertIs(error.no_fallback, code != "REGION")
 
     def test_issue104_location_error_never_emits_body(self):
         line = "⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use."
@@ -567,3 +618,16 @@ class NoticeTests(unittest.TestCase):
         with self.assertRaises(AgyError) as caught_plain:
             plain_guard.feed(terminal_line)
         self.assertEqual(caught_plain.exception.code, "UPSTREAM")
+
+
+class DiagnosticRiskTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stderr_verification_preserves_replay_block_for_generic_failure(self):
+        client = AcpClient(Settings())
+        client.proc = Mock()
+        client.proc.stderr.read = AsyncMock(side_effect=[b"Verification ", b"Required PRIVATE", b""])
+        await client._drain_stderr()
+        error = client._diagnose(AgyError("TRANSPORT", "closed"))
+        self.assertEqual(error.code, "AUTH")
+        self.assertTrue(error.no_retry and error.no_fallback)
+        self.assertNotIn("PRIVATE", str(client.stderr_diagnostics))
+        self.assertFalse(remote_error("Authentication required").no_fallback)

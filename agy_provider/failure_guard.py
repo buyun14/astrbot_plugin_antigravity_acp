@@ -1,4 +1,4 @@
-"""Failure deduplication (EMPTY) and short-term circuit breaker (QUOTA)."""
+"""Failure deduplication (EMPTY) and per-model cooldowns."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
+
+from .errors import AgyError
 
 MAX_GUARD_ENTRIES = 1024
 MAX_QUOTA_COOLDOWN = 300
@@ -20,6 +22,18 @@ class FailureCheckResult:
     origin_turn_id: str | None = None
     retry_after: int | None = None
     half_open_scope: tuple[str, str] | None = None
+
+    def rejection(self) -> AgyError:
+        message = f"AGY {self.code} 冷却剩余 {self.retry_after} 秒。"
+        if self.code == "POLICY":
+            message += "请先在官方客户端核对账号状态和条款。"
+        elif self.code == "EMPTY":
+            message = f"AGY 短期抑制重复 EMPTY 请求，请约 {self.retry_after} 秒后再试。"
+        return AgyError(
+            self.code or "QUOTA", message,
+            retry_after=self.retry_after, origin_turn_id=self.origin_turn_id,
+            no_retry=True, no_fallback=self.code == "POLICY",
+        )
 
 
 @dataclass
@@ -36,11 +50,16 @@ class ProbeLease:
     def __init__(self, guard, scope):
         self.guard = guard
         self.scope = scope
+        self.entry = guard._quota.get(scope)
+
+    @property
+    def current(self):
+        return self.entry is not None and self.scope is not None and self.entry is self.guard._quota.get(self.scope)
 
     def release(self):
-        if self.scope is not None:
+        if self.current:
             self.guard.release_probe(self.scope)
-            self.scope = None
+        self.scope = None
 
     def consume(self):
         self.scope = None
@@ -152,37 +171,6 @@ class FailureGuard:
 
             return FailureCheckResult(allowed=True, half_open_scope=claimed_scope)
 
-    async def check_empty_only(
-        self,
-        scope: tuple[str, str],
-        request_fingerprint: str | None,
-        logical_request_id: str | None = None,
-        *,
-        session_key: str | None = None,
-        empty_ttl: int = 30,
-        continuation: bool = False,
-    ) -> FailureCheckResult:
-        if continuation or empty_ttl <= 0:
-            return FailureCheckResult(allowed=True)
-        provider_id = scope[0] if scope else ""
-        async with self._lock:
-            now = self.clock()
-            self._prune(now)
-            ekey = self._empty_key(
-                provider_id, request_fingerprint, logical_request_id, session_key
-            )
-            if ekey is not None and ekey in self._empty:
-                expires_at, origin_turn_id = self._empty[ekey]
-                if now < expires_at:
-                    return FailureCheckResult(
-                        allowed=False,
-                        code="EMPTY",
-                        origin_turn_id=origin_turn_id,
-                        retry_after=max(1, math.ceil(expires_at - now)),
-                    )
-                del self._empty[ekey]
-            return FailureCheckResult(allowed=True)
-
     def record_success(self, scope: tuple[str, str]) -> None:
         self._quota.pop(scope, None)
 
@@ -209,10 +197,18 @@ class FailureGuard:
     ) -> None:
         now = self.clock()
         self._prune(now)
-        if code in {"QUOTA", "RATE_LIMIT"} and quota_ttl > 0:
+        if code in {"QUOTA", "RATE_LIMIT", "REGION", "POLICY"} and quota_ttl > 0:
             cooldown = quota_ttl
             if type(retry_after) is int and retry_after > 0:
                 cooldown = min(MAX_QUOTA_COOLDOWN, max(quota_ttl, retry_after))
+            # A concurrent lower-priority failure must not reopen fallback.
+            current = self._quota.get(scope)
+            if current and now < current.expires_at:
+                if current.code == "POLICY" and code != "POLICY":
+                    current.expires_at = max(current.expires_at, now + cooldown)
+                    return
+                if code == "POLICY":
+                    cooldown = max(cooldown, current.expires_at - now)
             self._quota[scope] = _QuotaEntry(
                 expires_at=now + cooldown,
                 origin_turn_id=origin_turn_id,
@@ -223,7 +219,7 @@ class FailureGuard:
             self._prune(now)
             return
 
-        # Any non-QUOTA failure must release an active half-open probe.
+        # Any failure outside cooldown must release an active half-open probe.
         self.release_probe(scope)
 
         if code == "EMPTY" and empty_ttl > 0 and not continuation:

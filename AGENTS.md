@@ -14,7 +14,7 @@ v0.15.0 的候选代码在 AstrBot 4.30.0 Linux 容器内使用官方 CLI 1.5.29
 - 已输出正文、内置工具已记为使用、交接工具或进入工具结果续轮后失败，必须保留 `no_retry` 和 `no_fallback`。仅思考/进度、未交接且未执行工具的失败才可保留显式 fallback 资格，不得仅凭无正文推断无副作用。校验通过后把已完成的结果用于[一次无工具生成](docs/architecture.md#无工具收尾与超时恢复)，允许总结，禁止重复执行工具或自动重放原请求。
 - 只定点处理已知失实宿主能力声明与 Safe Mode 规则。保留其余人格和历史，禁止通用净化重试。监控只暴露脱敏统计，只读接口不触发生成。监控与验收中缺失 usage、退出码及未观测计数均填未知，不得填成 0 或成功。
 - 插件运行日志统一使用 `from astrbot.api import logger`。独立预检与 MCP relay 须能在 AstrBot 宿主外启动。改动日志或入口导入时，运行[日志与分发定向检查](docs/testing.md#定向回归)。
-- 保持[三层单向架构边界](docs/architecture.md#核心模块分层与依赖边界)：纯逻辑叶模块（`tool_schema`、`tool_snapshot`、`session_policy`、`messages`、`schema_formats`、`schema_regex`、`errors`、`config`、`builtin_tools`、`context_usage`）零 `astrbot` 与运行时依赖；核心运行时层（`tools`、`transport`、`tool_turn`、`turn_runner`、`sessions`）不反向依赖宿主适配或 WebUI 模块（`astrbot` 依赖仅限 `logger`）；工具权限与观察账本归 `ToolBroker`，共享实例注册表与同步监控投影归 `host_registry.py`，`LLMResponse` 构造与宿主防重放守卫收敛于 `provider.py`。修改模块导入或权限状态归属后运行[架构边界定向检查](docs/testing.md#定向回归)。
+- 保持[三层单向架构边界](docs/architecture.md#核心模块分层与依赖边界)：纯逻辑叶模块（`tool_schema`、`tool_snapshot`、`session_policy`、`messages`、`schema_formats`、`schema_regex`、`errors`、`notices`、`telemetry`、`config`、`builtin_tools`、`context_usage`）零 `astrbot` 与运行时依赖；核心运行时层（`tools`、`transport`、`tool_turn`、`turn_runner`、`sessions`）不反向依赖宿主适配或 WebUI 模块（`astrbot` 依赖仅限 `logger`）；工具权限与观察账本归 `ToolBroker`，共享实例注册表与同步监控投影归 `host_registry.py`，`LLMResponse` 构造与宿主防重放守卫收敛于 `provider.py`。修改模块导入或权限状态归属后运行[架构边界定向检查](docs/testing.md#定向回归)。
 - 修改宿主兼容层须核对声明版本的真实 runner 行为，不能只依赖异常属性。
 
 ## 开发与交付

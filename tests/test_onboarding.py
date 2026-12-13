@@ -2,11 +2,13 @@ import ast
 import asyncio
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import types
 import unittest
 from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -258,8 +260,67 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
         return await self.service.handle(action)
 
     async def apply(self, effort="default", use_default=False):
+        self.service._acknowledge_risk()
         self.service.start_apply("gemini-test", effort, use_default)
         await self.service.job
+
+    async def test_risk_ack_strict_persistent_and_idempotent(self):
+        path = self.service.root / "risk-ack.json"
+        self.assertFalse(path.exists())
+        self.assertEqual((await self.call("status"))["data"]["risk_notice"], {
+            "version": 1, "acknowledged": False, "terms_url": "https://antigravity.google/terms"})
+        valid = dict(csrf=self.service.csrf, version=1, accepted=True)
+        for changes in (dict(version=2), dict(version=True), dict(version=1.0), dict(version="1"),
+                        dict(extra=True), dict(accepted=False), dict(accepted=1), dict(csrf=None)):
+            self.assert_web_error(await self.call("risk-ack", valid | changes), 400, "CONFIG")
+        duplicate = json.dumps(valid).replace('"version": 1', '"version": 2, "version": 1')
+        self.assert_web_error(await self.call("risk-ack", raw=duplicate.encode()), 400, "CONFIG")
+        self.assert_web_error(await self.call("risk-ack", dict(valid, csrf="wrong")), 403, "CSRF_EXPIRED")
+        self.assertFalse(path.exists())
+        with patch("agy_provider.onboarding.os.replace", side_effect=OSError("PRIVATE")):
+            failure = await self.call("risk-ack", valid)
+            self.assert_web_error(failure, 500, "INTERNAL")
+            self.assertNotIn("PRIVATE", str(failure))
+        self.assertFalse(self.service.snapshot()["risk_notice"]["acknowledged"])
+        self.assertFalse(list(path.parent.glob(".risk-ack-*")))
+        response = await self.call("risk-ack", valid)
+        self.assertTrue(response["data"]["risk_notice"]["acknowledged"])
+        data = json.loads(path.read_bytes())
+        self.assertEqual(set(data), {"version", "accepted_at"})
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(datetime.fromisoformat(data["accepted_at"]).utcoffset(), timedelta(0))
+        if os.name == "posix":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        with patch("agy_provider.onboarding.os.replace", side_effect=AssertionError):
+            self.assertEqual((await self.call("risk-ack", valid))["status_code"], 200)
+        self.assertEqual(json.loads(path.read_bytes()), data)
+        for raw, expected in ((json.dumps(data), True), ("{", False),
+                              (json.dumps(dict(data, version=2)), False),
+                              (json.dumps(dict(data, accepted_at="bad")), False)):
+            path.write_text(raw, encoding="utf-8")
+            with patch("agy_provider.onboarding.plugin_data_root", return_value=self.service.root):
+                restarted = Onboarding(self.context, Settings())
+            self.addAsyncCleanup(restarted.close)
+            self.assertIs(restarted.snapshot()["risk_notice"]["acknowledged"], expected)
+
+    async def test_risk_gate_only_blocks_creation_and_enabling(self):
+        create = dict(csrf=self.service.csrf, model="gemini-test", create_only=True)
+        toggle = dict(csrf=self.service.csrf, provider_id="existing", enabled=True, confirm=True)
+        for action, data in (("apply", create), ("provider-toggle", toggle)):
+            response = await self.call(action, data)
+            self.assert_web_error(response, 400, "CONFIG")
+            self.assertIn("风险", response["message"])
+        self.service._check.assert_not_awaited()
+        with patch.object(self.service, "_manage", new_callable=AsyncMock) as manage:
+            self.assertEqual((await self.call("provider-toggle", dict(toggle, enabled=False)))["status_code"], 200)
+            await self.service.job
+            await self.call("risk-ack", dict(csrf=self.service.csrf, version=1, accepted=True))
+            self.assertEqual((await self.call("provider-toggle", toggle))["status_code"], 200)
+            await self.service.job
+            self.assertEqual(manage.await_count, 2)
+        self.assertEqual((await self.call("apply", create))["status_code"], 200)
+        await self.service.job
+        self.assertEqual(self.service.result["provider_state"], "created")
 
     async def test_unauthorized_read_and_write(self):
         actions = (
@@ -275,7 +336,7 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
             "provider-delete",
             "provider-update",
             "provider-repair",
-            "tool-policy", "quota-refresh",
+            "tool-policy", "quota-refresh", "risk-ack",
         )
         self.request.username = ""
         for action in actions:
@@ -319,6 +380,7 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
                 ],
                 400,
             )
+        self.service._acknowledge_risk()
         for effort, default in (
             ([], False),
             ("invalid", False),
@@ -335,11 +397,11 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
         own = list(self.context.registered_web_apis)
         other = (own[0][0], AsyncMock(), ["GET"], "another instance")
         self.context.registered_web_apis.append(other)
-        self.assertEqual(len(own), 15)
+        self.assertEqual(len(own), 16)
         self.assertEqual({row[0].rsplit("/", 1)[-1] for row in own}, {
             "status", "check", "login", "login-cancel", "login-code", "apply", "provider-impact",
             "provider-default", "provider-delete", "provider-toggle", "provider-update",
-            "provider-repair", "quota-refresh", "tool-policy", "session-rebuild"})
+            "provider-repair", "quota-refresh", "tool-policy", "session-rebuild", "risk-ack"})
         await self.service.close()
         self.assertEqual(self.context.registered_web_apis, [other])
         self.assertEqual((await self.call("status"))["status_code"], 400)
@@ -526,6 +588,7 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.creates, 4)
 
     async def test_apply_and_edit_variant_store_base_and_xhigh(self):
+        self.service._acknowledge_risk()
         service = self.service
         service.settings = Settings(auth_bridge=False, thought_level="low")
         service._check = Onboarding._check.__get__(service)
@@ -626,6 +689,7 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             await create(config)
 
+        self.service._acknowledge_risk()
         self.manager.create_provider = delayed
         self.service.start_apply("gemini-test", "default", False)
         await entered.wait()
@@ -816,6 +880,7 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tools_mode_chat_omits_tool_use_and_allows_separate_tools_instance(self):
         self.service.settings = Settings(enable_tools=True)
+        self.service._acknowledge_risk()
         resp_chat = await self.call(
             "apply",
             {
@@ -906,6 +971,7 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_update_preserves_id_recomputes_modalities_and_repair_fixes_drift(self):
         self.service.settings = Settings(enable_tools=True, enable_images=True, thought_level="medium")
         self.service.efforts_by_model["gemini-test"] = ["low", "medium", "high"]
+        self.service._acknowledge_risk()
         resp = await self.call(
             "apply",
             {

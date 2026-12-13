@@ -448,18 +448,11 @@ async def prepare_host_turn(
                 continuation=False,
             )
             if not guard_check.allowed:
-                meter.origin_turn_id = guard_check.origin_turn_id
-                meter.finish(
-                    status="short_circuited", error_code=guard_check.code
-                )
-                raise AgyError(
-                    guard_check.code or "QUOTA",
-                    f"AGY 短期抑制/冷却（origin_turn_id={guard_check.origin_turn_id}，"
-                    f"请约 {guard_check.retry_after} 秒后再试）。",
-                    retry_after=guard_check.retry_after,
-                    origin_turn_id=guard_check.origin_turn_id,
-                    no_retry=True,
-                )
+                error = guard_check.rejection()
+                meter.origin_turn_id = error.origin_turn_id
+                meter.no_fallback |= error.no_fallback
+                meter.finish(status="short_circuited", error_code=error.code)
+                raise error
             if guard_check.half_open_scope is not None:
                 claimed_half_open = ProbeLease(provider.runtime.failure_guard, guard_check.half_open_scope)
     except BaseException as exc:

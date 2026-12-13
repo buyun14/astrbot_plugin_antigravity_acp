@@ -20,8 +20,11 @@ Connect AstrBot to the official Google Antigravity CLI (`agy`) over ACP. The plu
 
 This is not a way to share a subscription, rotate accounts, bypass quotas, or impersonate a first-party client. The official CLI owns authentication; AstrBot controls approvals for its own tools.
 
-> [!WARNING]
-> Account limits still apply. This integration can encounter throttling, loss of access, or account restrictions. Use it for personal use, avoid public sharing or high concurrency, and review Google's [additional terms](https://antigravity.google/terms) and [FAQ](https://antigravity.google/docs/faq/). See [#62](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/62) for community reports.
+## Account risks and usage limits
+
+Google permits third-party integrations through supported ACP interfaces. Your account may still face verification, throttling, restrictions or suspension. Read the [official terms](https://antigravity.google/terms) and [FAQ](https://antigravity.google/docs/faq/). Use only your own account for personal use. Respect quotas, keep credentials private and avoid high-frequency requests or abusive automation. If asked to verify your account or notified of a restriction, stop retrying and check the official client.
+
+**Read and acknowledge the notice in WebUI before first creating or enabling an instance.** If you choose Later, reopen it from the banner. Existing instances can continue chatting. The plugin limits requests locally, stops automatic retries on explicit restrictions and provides redacted diagnostics. It cannot guarantee that your account will remain unrestricted or avoid suspension. See [diagnostics for appeals (Chinese)](docs/security-hygiene.md#账号风险限流与申诉诊断) and [community reports in #62](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/62).
 
 ## Quick start
 

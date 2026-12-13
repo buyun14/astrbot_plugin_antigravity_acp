@@ -4,6 +4,7 @@ import sys
 import tempfile
 import types
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -29,6 +30,45 @@ class TelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="agy-telemetry-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+
+    def test_traffic_utc_hours_retry_distribution_and_safe_signals(self):
+        tracker = TelemetryTracker()
+        now = datetime.fromisoformat("2026-02-03T01:30:00+00:00")
+        samples = [
+            ("2026-02-02T01:59:59Z", "AUTH", 1, True),
+            ("2026-02-02T02:00:00Z", "POLICY", 2, True),
+            ("2026-02-03T01:29:00Z", "RATE_LIMIT", 3, True),
+            ("2026-02-03T09:00:00+08:00", "RATE_LIMIT", 2, True),
+            ("2026-02-03T01:30:00Z", "POLICY", None, False),
+            ("invalid PRIVATE", "PRIVATE", 10**20, True),
+        ]
+        for stamp, code, attempt, sent in samples:
+            meter = tracker.start_turn(provider="PRIVATE", session_key_raw=None, mode="chat",
+                                       model="PRIVATE", effort="low")
+            meter.request_sent = sent
+            row = meter.finish(status="error" if sent else "short_circuited", error_code=code)
+            row.update(recorded_at=stamp, cli_retry_attempt=attempt, prompt="PRIVATE",
+                       fast_abort_reason=code if attempt == 2 else None)
+        with patch("agy_provider.telemetry.time.time", return_value=now.timestamp()):
+            summary = tracker.monitor_summary()
+            traffic = summary["traffic"]
+            self.assertEqual(traffic, tracker.summarize()["traffic"])
+        self.assertEqual(traffic, {
+            "window_hours": 24, "requests_sent": 5, "requests_short_circuited": 1,
+            "hourly_requests": [1] + [0] * 22 + [2], "peak_hourly_requests": 2,
+            "cli_retry_turns": 3, "cli_retry_attempts": {"1": 1, "2": 2, "3": 1},
+            "max_cli_retry_attempt": 3, "fast_abort_turns": 2,
+            "risk_signals": [
+                dict(code="AUTH", count=1, first_at="2026-02-02T01:59:59+00:00", last_at="2026-02-02T01:59:59+00:00"),
+                dict(code="RATE_LIMIT", count=2, first_at="2026-02-03T01:00:00+00:00", last_at="2026-02-03T01:29:00+00:00"),
+                dict(code="POLICY", count=2, first_at="2026-02-02T02:00:00+00:00", last_at="2026-02-03T01:30:00+00:00"),
+            ],
+        })
+        for item in ("PRIVATE", '"prompt"', '"messages"', '"provider_id"', '"token"', '"account"'):
+            self.assertNotIn(item, json.dumps(summary))
+        empty = TelemetryTracker().monitor_summary()["traffic"]
+        self.assertIsNone(empty["max_cli_retry_attempt"])
+        self.assertEqual(empty["risk_signals"], [])
 
     def _capture_info_logs(self):
         records = []
@@ -61,7 +101,6 @@ class TelemetryTests(unittest.IsolatedAsyncioTestCase):
         secret_token = "sk-secret-api-credential-xyz"
 
         with (
-            patch("agy_provider.telemetry.logger", logger_stub),
             patch("agy_provider.sessions.logger", logger_stub),
             patch(
                 "agy_provider.sessions.discover",
@@ -202,7 +241,7 @@ class TelemetryTests(unittest.IsolatedAsyncioTestCase):
             replay_bytes=0,
         )
         meter.request_sent = True
-        with patch("agy_provider.telemetry.logger.info") as info:
+        with patch("agy_provider.sessions.logger.info") as info:
             first = meter.finish(status="ok")
             second = meter.finish(status="error", error_code="UPSTREAM")
         info.assert_not_called()
@@ -278,7 +317,7 @@ class TelemetryTests(unittest.IsolatedAsyncioTestCase):
         }
         with (
             patch.dict(sys.modules, stubs),
-            patch("agy_provider.telemetry.logger", logger_stub),
+            patch("agy_provider.sessions.logger", logger_stub),
         ):
             sys.modules.pop("agy_provider.provider", None)
             mod = importlib.import_module("agy_provider.provider")

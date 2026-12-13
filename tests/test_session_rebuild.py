@@ -513,7 +513,7 @@ class SessionRebuildTests(unittest.IsolatedAsyncioTestCase):
         host_id, private_prompt = "private-conversation-699", "synthetic-private-prompt"
         history = [{"role": "user", "content": private_prompt}, {"role": "assistant", "content": "reply"}]
         retained = copy.deepcopy(history)
-        log = self.enterContext(patch("agy_provider.telemetry._emit_json_line"))
+        log = self.enterContext(patch("agy_provider.sessions.logger.info"))
         await self.instance.text_chat(prompt=private_prompt, session_id=host_id)
         key, session = next(iter(self.runtime.sessions.items()))
         client = session.client

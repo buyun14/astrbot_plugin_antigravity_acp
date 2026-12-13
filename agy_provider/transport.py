@@ -87,6 +87,7 @@ class _AgentTextGuard:
         self.notices = TerminalNoticeGuard()
         self.retries = RetryNoticeGuard()
         self.terminal_notice_count = 0
+        self.terminal_error_code = ""
 
     @property
     def filtered_count(self):
@@ -95,11 +96,12 @@ class _AgentTextGuard:
     def feed(self, text: str, *, final=False) -> str:
         text = self.retries.feed(text, final=final)
         if self.retries.fast_fail_code:
-            raise classified_error(self.retries.fast_fail_code)
+            raise classified_error(self.retries.fast_fail_code, verification=self.retries.verification)
         try:
             text = self.pending + self.notices.feed(text, final=final)
-        except AgyError:
+        except AgyError as exc:
             self.terminal_notice_count += 1
+            self.terminal_error_code = exc.code
             raise
         self.pending = ""
         output = []
@@ -349,6 +351,9 @@ class AcpClient:
             return error
         priority = (
             "CLI_WRAPPER",
+            "POLICY",
+            "VERIFICATION_REQUIRED",
+            "REGION",
             "PROXY_AUTH",
             "PROXY",
             "TLS",
@@ -361,7 +366,11 @@ class AcpClient:
         codes = {code for code, stage in self.stderr_diagnostics if stage == self.stage}
         for code in priority:
             if code in codes:
-                return classified_error(code, stage=self.stage, exit_code=error.exit_code)
+                verification = code == "VERIFICATION_REQUIRED"
+                return classified_error(
+                    "AUTH" if verification else code, verification=verification,
+                    stage=self.stage, exit_code=error.exit_code,
+                )
         return error
 
     async def _transport_error(self, error: AgyError) -> AgyError:
@@ -472,7 +481,10 @@ class AcpClient:
             text = window.decode("utf-8", "replace")
             for line in text.splitlines():
                 # AGY emits this background message even during successful use.
-                code = remote_error(line).code
+                detail = remote_error(line)
+                code = detail.code
+                if code == "AUTH" and detail.no_fallback:
+                    code = "VERIFICATION_REQUIRED"
                 if code == "AUTH" and re.search(r"not.logged.in", line, re.IGNORECASE):
                     continue
                 if code != "UPSTREAM":
@@ -769,6 +781,8 @@ class AcpClient:
                         raise self._diagnose(remote_error(result["error"]))
                     if not isinstance(reason, str):
                         raise AgyError("PROTOCOL", "ACP 终态缺少有效的 stopReason。")
+                    # A final warning may have no newline, even on a failed stop.
+                    remaining = self.text_guard.end_segment()
                     if reason in {
                         "error",
                         "failed",
@@ -781,7 +795,6 @@ class AcpClient:
                         raise self._diagnose(
                             AgyError(code, "AGY agent 执行失败，请检查官方 CLI。")
                         )
-                    remaining = self.text_guard.end_segment()
                     if remaining:
                         yield Event("text", remaining)
                     if self.text_guard.retries.error_code:

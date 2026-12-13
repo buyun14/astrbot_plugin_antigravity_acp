@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import hmac
-import json
 import importlib
 import json
 from importlib import metadata as importlib_metadata
@@ -11,8 +10,10 @@ import os
 import platform
 import re
 import secrets
+import tempfile
 from collections import Counter
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from astrbot.api import logger
@@ -48,9 +49,11 @@ from .routing import (
 )
 
 PLUGIN_NAME = "astrbot_plugin_antigravity_acp"
+RISK_NOTICE_VERSION = 1
+RISK_TERMS_URL = "https://antigravity.google/terms"
 
 
-def _rebuild_body(raw):
+def _strict_json(raw):
     def unique(pairs):
         obj = dict(pairs)
         if len(obj) != len(pairs):
@@ -58,9 +61,22 @@ def _rebuild_body(raw):
         return obj
 
     try:
-        data = json.loads(raw, object_pairs_hook=unique)
+        return json.loads(raw, object_pairs_hook=unique)
     except (ValueError, RecursionError):
-        raise AgyError("CONFIG", "重建请求需要有效的 JSON 对象。") from None
+        raise AgyError("CONFIG", "请求需要有效且键名唯一的 JSON 对象。") from None
+
+
+def _risk_body(raw):
+    data = _strict_json(raw)
+    if (not isinstance(data, dict) or data.keys() != {"csrf", "version", "accepted"}
+            or not isinstance(data["csrf"], str) or type(data["version"]) is not int
+            or data["version"] != RISK_NOTICE_VERSION or data["accepted"] is not True):
+        raise AgyError("CONFIG", "请明确确认当前版本的账号风险说明。")
+    return data
+
+
+def _rebuild_body(raw):
+    data = _strict_json(raw)
     if (not isinstance(data, dict) or data.keys() != {"csrf", "instance", "session_handle", "confirm"}
             or data["confirm"] is not True or not isinstance(data["session_handle"], str)
             or not 0 < len(data["session_handle"]) <= 256):
@@ -76,6 +92,7 @@ HINTS = {
     "TRANSPORT": "CLI 的 ACP 输出管道已关闭。请检查进程状态、启动脚本与 ACP 兼容性；仅此错误不能确定是网络或认证问题。",
     "CLI_CHANGED": "CLI 文件已变更，旧的能力检测已失效。请等待更新完成后重新检测。",
     "AUTH": AUTH_HINT,
+    "POLICY": "请停止重试，在官方客户端核对账号状态与服务条款。",
     "AUTH_BRIDGE": "检查官方认证文件及父目录权限。Windows 文件桥需要符号链接权限；若使用系统钥匙串，可在插件配置关闭 auth_bridge 后重载并检测。",
     "CONFIG": "检查插件配置中的 CLI 路径、代理模式和代理地址；保存后重载插件。",
     "PERMISSION": "当前 AstrBot 用户无权执行 CLI 或访问所需目录，请检查安装用户和文件权限。",
@@ -315,6 +332,8 @@ class Onboarding:
         self.context, self.settings = context, settings
         self.config = config
         self.root = plugin_data_root()
+        self.risk_path = self.root / "risk-ack.json"
+        self.risk_acknowledged = self._read_risk_ack()
         self.csrf = secrets.token_urlsafe(32)
         self.closed = False
         self.job = None
@@ -333,6 +352,42 @@ class Onboarding:
         self.override_hook = self.overrides.changed
         self.cached_models = []
         self.efforts_by_model = {}
+
+    def _read_risk_ack(self):
+        try:
+            if self.risk_path.is_symlink() or not self.risk_path.is_file():
+                return False
+            with self.risk_path.open("rb") as stream:
+                raw = stream.read(1025)
+            if len(raw) > 1024:
+                return False
+            data = _strict_json(raw)
+            return (isinstance(data, dict) and data.keys() == {"version", "accepted_at"}
+                    and type(data["version"]) is int and data["version"] == RISK_NOTICE_VERSION
+                    and isinstance(data["accepted_at"], str)
+                    and datetime.fromisoformat(data["accepted_at"]).utcoffset() == timedelta(0))
+        except (OSError, AgyError, ValueError, OverflowError):
+            return False
+
+    def _acknowledge_risk(self):
+        if self.risk_acknowledged:
+            return
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # NamedTemporaryFile creates a private (0600 on POSIX) same-directory file.
+        temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.root,
+                                           prefix=".risk-ack-", delete=False)
+        try:
+            with temp:
+                json.dump({"version": RISK_NOTICE_VERSION,
+                           "accepted_at": datetime.now(timezone.utc).isoformat()}, temp)
+            os.replace(temp.name, self.risk_path)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+        self.risk_acknowledged = True
+
+    def _require_risk_ack(self):
+        if not self.risk_acknowledged:
+            raise AgyError("CONFIG", "请先阅读并确认账号风险说明，再创建或启用 ACP 实例。")
 
     @property
     def busy(self):
@@ -495,6 +550,8 @@ class Onboarding:
     def snapshot(self, owner=""):
         self._invalidate_changed_cli()
         return {
+            "risk_notice": {"version": RISK_NOTICE_VERSION, "acknowledged": self.risk_acknowledged,
+                            "terms_url": RISK_TERMS_URL},
             "tool_policy": self.policy(),
             "cli_revision": self.cli_revision,
             "command_scope_warning": self.command_scope_warning(),
@@ -607,6 +664,7 @@ class Onboarding:
 
     def start_apply(self, model, effort, use_default, tools_mode=None, create_only=False):
         self._available()
+        self._require_risk_ack()
         self._invalidate_changed_cli()
         if (
             not isinstance(effort, str)
@@ -846,7 +904,7 @@ class Onboarding:
         if callable(getattr(manager, "register_provider_change_hook", None)):
             manager.register_provider_change_hook(self.override_hook)
         for action in (
-            "status", "check", "login", "login-code", "login-cancel", "apply", "session-rebuild",
+            "status", "check", "login", "login-code", "login-cancel", "apply", "session-rebuild", "risk-ack",
             "provider-impact", "provider-default", "provider-delete",
             "provider-toggle", "provider-update", "provider-repair", "tool-policy", "quota-refresh",
         ):
@@ -872,7 +930,8 @@ class Onboarding:
                 if (request.content_type or "").split(";", 1)[0].strip().lower() != "application/json":
                     raise AgyError("CONFIG", "此操作需要 JSON 请求。")
                 raw = await _request_raw(request)
-                data = _rebuild_body(raw) if action == "session-rebuild" else _parse_json_data(raw)
+                parser = {"session-rebuild": _rebuild_body, "risk-ack": _risk_body}.get(action, _parse_json_data)
+                data = parser(raw)
                 if (
                     not isinstance(data, dict)
                     or not isinstance(data.get("csrf"), str)
@@ -880,6 +939,9 @@ class Onboarding:
                     or not secrets.compare_digest(data["csrf"], self.csrf)
                 ):
                     return web_error("CSRF_EXPIRED", "页面已过期，请刷新后重试。", 403)
+                if action == "risk-ack":
+                    self._acknowledge_risk()
+                    return json_response(self.snapshot(self._login_owner(request)), headers=WEB_HEADERS)
                 if action == "session-rebuild":
                     result = await rebuild_session(self, data["instance"], data["session_handle"])
                     return json_response(result, headers=WEB_HEADERS)
@@ -946,6 +1008,8 @@ class Onboarding:
                             raise AgyError("CONFIG", "实例操作参数无效。")
                         if data["confirm"] is not True or (action == "provider-toggle" and type(data["enabled"]) is not bool):
                             raise AgyError("CONFIG", "请明确确认实例操作和目标状态。")
+                        if action == "provider-toggle" and data["enabled"]:
+                            self._require_risk_ack()
                         migrate_default_to = data.get("migrate_default_to")
                         if migrate_default_to is not None and (not isinstance(migrate_default_to, str) or len(migrate_default_to) > 1024):
                             raise AgyError("CONFIG", "替代默认实例 ID 无效。")

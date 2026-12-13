@@ -123,8 +123,9 @@ for line in sys.stdin:
         record("new")
         if scenario == "post-init-exit":
             raise SystemExit(23)
-        if scenario in {"auth", "auth-with-wrapper-warning", "refresh-tls", "refresh-denied"}:
+        if scenario in {"auth", "auth-with-wrapper-warning", "refresh-tls", "refresh-denied", "policy-on-open"}:
             message = {
+                "policy-on-open": "Account suspended",
                 "refresh-tls": "Could not refresh credential: [SSL: UNEXPECTED_EOF_WHILE_READING]",
                 "refresh-denied": 'Could not refresh credential: OAuth response {"error":"invalid_grant"}',
             }.get(scenario, "Authentication required")
@@ -296,6 +297,9 @@ for line in sys.stdin:
             )
             continue
         if scenario in {
+            "terminal-policy",
+            "terminal-policy-failed",
+            "terminal-verification",
             "terminal-region",
             "terminal-region-after-text",
             "retry-quota-only",
@@ -309,6 +313,9 @@ for line in sys.stdin:
         }:
             region = "⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use."
             chunks = {
+                "terminal-policy-failed": ("⚠ Account disabled",),
+                "terminal-policy": ("\r\n⚠", "\ufe0f Your account has been ", "disabled."),
+                "terminal-verification": ("⚠ Verifi", "cation Required"),
                 "terminal-region": ("\n" + region,),
                 "terminal-region-after-text": ("partial answer\n", region),
                 "retry-quota-only": (
@@ -357,7 +364,8 @@ for line in sys.stdin:
                         },
                     }
                 )
-            send({"id": request["id"], "result": {"stopReason": "end_turn"}})
+            stop = "failed" if scenario == "terminal-policy-failed" else "end_turn"
+            send({"id": request["id"], "result": {"stopReason": stop}})
             continue
         if cur == "quota-error":
             send(

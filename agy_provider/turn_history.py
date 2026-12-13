@@ -10,8 +10,6 @@ import stat
 import time
 from contextlib import suppress
 
-from astrbot.api import logger
-
 HISTORY_ID = "agy_history_id"
 HISTORY_TTL_SECONDS = 86400
 MAX_HISTORY_TURNS = 100
@@ -51,7 +49,8 @@ def check_private_sidecars(path):
 
 
 class TurnHistory:
-    def __init__(self, root):
+    def __init__(self, root, *, warn=None):
+        self.warn = warn
         self.db = self.timer = None
         self.path = root / "turn-history-v1.sqlite3"
         try:
@@ -163,7 +162,8 @@ class TurnHistory:
 
     def _degrade(self):
         self.close()
-        logger.warning("AGY 请求明细存储不可用，当前仅保留内存统计。")
+        if self.warn is not None:
+            self.warn("AGY 请求明细存储不可用，当前仅保留内存统计。")
 
     def close(self):
         if self.timer is not None:

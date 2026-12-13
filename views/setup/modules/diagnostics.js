@@ -1,5 +1,5 @@
 import {reportMessages} from "./locales.js";
-import {diagChoice, diagCount, diagError, diagPattern, diagTimestamp, diagUnknown, diagVersion, effortLabels, fallbackReasonLabels, formatDiagBool, formatDiagCapabilities,
+import {riskSignals, diagChoice, diagCount, diagError, diagPattern, diagTimestamp, diagUnknown, diagVersion, effortLabels, fallbackReasonLabels, formatDiagBool, formatDiagCapabilities,
   formatVerifiedChecks, latestServiceObservation, minimalToolsLabels, monitorPercent,
   permissionDetails, rebuildReasonLabels, stages, stopReasonLabels, supervisionLabels, toolsModeLabels, transportLabels} from "./formatters.js";
 
@@ -177,6 +177,32 @@ export function buildDiagnosticReport({setup, monitor: monitorSnapshot, monitorS
           });
         }
       });
+    }
+  }
+
+  lines.push("", tr("[请求节流与风险信号（近 24 小时）]"));
+  if (!monitorRows?.length) lines.push(tr(monitorRows ? "- 无" : "- 未知"));
+  const localizeUnknown = value => value === diagUnknown ? tr("未知") : value;
+  const count = value => localizeUnknown(diagCount(value));
+  const stamp = value => localizeUnknown(timestamp(value));
+  for (const inst of monitorRows ?? []) {
+    const traffic = inst.summary?.traffic, pool = inst.pool;
+    const label = instance(monitorId(inst.provider_id), inst.provider_tag);
+    const name = label === diagUnknown ? tr("未知") : label.replace("实例", tr("实例"));
+    lines.push(
+      tr("- {0} | 实发={1} · 短路={2} · 峰值/时={3} · 重试轮次={4} · 最大档={5} · 快速中止={6}",
+        [name, count(traffic?.requests_sent), count(traffic?.requests_short_circuited),
+          count(traffic?.peak_hourly_requests), count(traffic?.cli_retry_turns),
+          count(traffic?.max_cli_retry_attempt), count(traffic?.fast_abort_turns)]),
+      tr("  并发请求={0}/{1} · 会话={2}/{3} · 等待={4}/{5} · 排队超时（秒）={6}",
+        [pool?.active_requests, pool?.max_concurrent, pool?.active_sessions, pool?.max_sessions,
+          pool?.waiting_callers, pool?.max_pending, pool?.queue_timeout].map(count)),
+    );
+    const signals = riskSignals(traffic);
+    if (!signals?.length) lines.push(tr("  风险信号={0}", [tr(signals ? "无" : "未知")]));
+    for (const row of signals ?? []) {
+      lines.push(tr("  风险信号={0} × {1} · 首次={2} · 末次={3}",
+        [diagError(row.code), count(row.count), stamp(row.first_at), stamp(row.last_at)]));
     }
   }
 
