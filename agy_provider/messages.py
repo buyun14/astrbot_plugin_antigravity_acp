@@ -33,7 +33,7 @@ _TOOL_IMAGE_LABEL_PREFIX = "[Image from tool '"
 _TOOL_IMAGE_PREVIEW_NOTE = re.compile(
     r"(?:, preview 3x3 montage"
     r"|, preview resized to [1-9][0-9]*x[1-9][0-9]* from original [1-9][0-9]*x[1-9][0-9]*"
-    r" \(multiply coordinates by [0-9]+\.[0-9]+ for original\))?"
+    r" \(multiply coordinates by [1-9][0-9]*\.[0-9]{2} for original\))?"
 )
 
 

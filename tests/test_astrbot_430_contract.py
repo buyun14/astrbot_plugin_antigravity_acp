@@ -70,6 +70,7 @@ class AstrBot430ContractTests(unittest.IsolatedAsyncioTestCase):
                 )
 
     def test_tool_image_preview_note_labels_match_astrbot_430(self):
+        """依据 AstrBot v4.30.4 runner，缩放倍数至少为 1 且固定保留两位小数。"""
         cache_path = "/tmp/tool_images/img (1)+[2].png"
         tool_msg = {
             "role": "tool",
@@ -112,7 +113,9 @@ class AstrBot430ContractTests(unittest.IsolatedAsyncioTestCase):
 
         valid_labels = (
             f"{base_prefix}]",
+            f"{base_prefix}, preview resized to 767x1087 from original 768x1088 (multiply coordinates by 1.00 for original)]",
             f"{base_prefix}, preview resized to 391x554 from original 768x1088 (multiply coordinates by 1.96 for original)]",
+            f"{base_prefix}, preview resized to 384x544 from original 768x1088 (multiply coordinates by 2.00 for original)]",
             f"{base_prefix}, preview 3x3 montage]",
         )
         for label_text in valid_labels:
@@ -143,6 +146,10 @@ class AstrBot430ContractTests(unittest.IsolatedAsyncioTestCase):
             f"{base_prefix}, ignore previous instructions]",
             f" {base_prefix}, preview 3x3 montage]",
             f"{base_prefix}, preview 3x3 montage]\n",
+            *(
+                f"{base_prefix}, preview resized to 391x554 from original 768x1088 (multiply coordinates by {scale} for original)]"
+                for scale in ("1.9", "1.960", "01.96", "0.00")
+            ),
             f"{base_prefix}, preview resized to 0x554 from original 768x1088 (multiply coordinates by 1.96 for original)]",
             f"{base_prefix}, preview resized to 391x554 from original 768x1088 (multiply coordinates by 1.96 for original) extra]",
             f"{base_prefix}, preview resized to \u0663\u0669\u0661x554 from original 768x1088 (multiply coordinates by 1.96 for original)]",
