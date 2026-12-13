@@ -30,6 +30,20 @@ _TOOL_CACHED_IMAGE_PARAGRAPH = re.compile(
 )
 _BASE64_DATA_IMAGE = re.compile(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
 _TOOL_IMAGE_LABEL_PREFIX = "[Image from tool '"
+_TOOL_IMAGE_PREVIEW_NOTE = re.compile(
+    r"(?:, preview 3x3 montage"
+    r"|, preview resized to [1-9][0-9]*x[1-9][0-9]* from original [1-9][0-9]*x[1-9][0-9]*"
+    r" \(multiply coordinates by [0-9]+\.[0-9]+ for original\))?"
+)
+
+
+def _matches_tool_image_label(text: object, tool_name: str, path: str) -> bool:
+    if not isinstance(text, str):
+        return False
+    prefix = f"{_TOOL_IMAGE_LABEL_PREFIX}{tool_name}', path='{path}'"
+    if not text.startswith(prefix) or not text.endswith("]"):
+        return False
+    return bool(_TOOL_IMAGE_PREVIEW_NOTE.fullmatch(text[len(prefix) : -1]))
 
 
 @dataclass(frozen=True)
@@ -83,7 +97,7 @@ def is_tool_image_user_message(
         if (
             not isinstance(label, dict)
             or label.get("type") != "text"
-            or label.get("text") != f"{_TOOL_IMAGE_LABEL_PREFIX}{tool_name}', path='{path}']"
+            or not _matches_tool_image_label(label.get("text"), tool_name, path)
             or label.get("_no_save") is True
             or getattr(raw_label, "_no_save", False) is True
             or not isinstance(image, dict)
