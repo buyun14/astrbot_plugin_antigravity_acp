@@ -2,12 +2,80 @@ import unittest
 from unittest.mock import Mock
 
 from agy_provider.config import Settings
-from agy_provider.errors import AgyError
+from agy_provider.errors import AgyError, remote_error
 from agy_provider.notices import RetryNoticeGuard, TerminalNoticeGuard
 from agy_provider.transport import AcpClient, _AgentTextGuard
 
 
 class NoticeTests(unittest.TestCase):
+    def assert_terminal(self, chunks, code):
+        guard = _AgentTextGuard()
+        with self.assertRaises(AgyError) as caught:
+            for chunk in chunks:
+                self.assertEqual(guard.feed(chunk), "")
+            self.assertEqual(guard.end_segment(), "")
+        self.assertEqual(caught.exception.code, code)
+        self.assertEqual(guard.filtered_count, 1)
+
+    def test_issue104_location_error_never_emits_body(self):
+        line = "⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use."
+        for text in ("\n" + line, "\n" + line + "\n", "\r\n" + line.replace("⚠", "⚠️") + "\r\n"):
+            self.assert_terminal([text], "REGION")
+            self.assert_terminal(text, "REGION")  # one character per chunk
+            for split in range(len(text) + 1):
+                with self.subTest(split=split, length=len(text)):
+                    self.assert_terminal([text[:split], text[split:]], "REGION")
+
+    def test_location_is_distinct_from_unsupported_method(self):
+        for message in (
+            "User location is not supported",
+            "FAILED_PRECONDITION (code 400): Location is not supported for the API use.",
+        ):
+            error = remote_error(message)
+            self.assertEqual(error.code, "REGION")
+            self.assertIn("出口地区", error.public_message)
+            self.assertIn("代理节点地区", error.public_message)
+            self.assertNotIn("升级", error.public_message)
+            self.assertNotIn(message, str(error))
+        self.assertEqual(remote_error("Method not supported").code, "UNSUPPORTED")
+
+    def test_single_line_status_and_verification_variants(self):
+        for status, number, code in (
+            ("PERMISSION_DENIED", 403, "UPSTREAM"),
+            ("UNAUTHENTICATED", 401, "AUTH"),
+            ("RESOURCE_EXHAUSTED", 429, "RATE_LIMIT"),
+            ("UNAVAILABLE", 503, "RATE_LIMIT"),
+            ("INTERNAL", 500, "UPSTREAM"),
+            ("INVALID_ARGUMENT", 400, "UPSTREAM"),
+            ("DEADLINE_EXCEEDED", 504, "TIMEOUT"),
+        ):
+            with self.subTest(status=status):
+                self.assert_terminal(f"⚠️ {status} (code {number}): failure\r\n", code)
+        for text in ("⚠ Verification Required", "\r\n \t⚠️  vERification ReQUIRED \t\r\n"):
+            self.assert_terminal(text, "AUTH")
+
+    def test_status_requires_one_complete_line(self):
+        for text in (
+            "A feature is not supported.\n⚠️ Take care.\nExample ⚠ INTERNAL (code 500): example",
+            "⚠ Verification Required for this operation.\n继续回答",
+            "Verification Required\nUser location is not supported for the API use.",
+            "⚠ INTERNAL\n(code 500): split header",
+            "⚠ Internal (code 500): mixed case",
+            "⚠ INTERNAL (code 500):  \r\nnext line",
+            "⚠ INTERNAL (code abc): invalid",
+        ):
+            with self.subTest(text=text):
+                guard = _AgentTextGuard()
+                self.assertEqual("".join(guard.feed(c) for c in text) + guard.end_segment(), text)
+
+    def test_terminal_status_byte_limit_excludes_line_breaks(self):
+        header = "⚠ INTERNAL (code 500): "
+        line = header + "错" * 1000 + "x" * (4096 - len(header.encode()) - 3000)
+        self.assert_terminal(["\r\n", line, "\r", "\n"], "UPSTREAM")
+        guard = _AgentTextGuard()
+        self.assertEqual(guard.feed(line), "")
+        self.assertEqual(guard.feed("x") + guard.feed("\r\n") + guard.end_segment(), line + "x\r\n")
+
     def test_all_chunk_boundaries_and_markers(self):
         for message, code in TerminalNoticeGuard.messages.items():
             for prefix in ("", "⚠ ", "⚠️ Error: "):

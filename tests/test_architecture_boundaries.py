@@ -18,6 +18,7 @@ PURE_LEAF_MODULES = (
     "schema_formats",
     "schema_regex",
     "errors",
+    "notices",
     "config",
     "builtin_tools",
     "context_usage",

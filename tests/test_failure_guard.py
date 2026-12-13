@@ -1,3 +1,4 @@
+import importlib
 import json
 import os
 import sys
@@ -9,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from tests import astrbot_stub  # noqa: F401 -- install the offline host logger
 
 from tests.fixture_env import fake_cli_controls
+from tests.test_tools_mode import _load_provider_module
 
 from agy_provider.config import Settings
 from agy_provider.errors import AgyError
@@ -37,6 +39,46 @@ class FailureGuardTests(unittest.IsolatedAsyncioTestCase):
             for line in self.log_path.read_text(encoding="utf-8").splitlines()
             if line.strip() and json.loads(line)["event"] == "prompt"
         ]
+
+    async def test_terminal_error_with_end_turn_preserves_fallback_boundary(self):
+        with (
+            patch.dict(sys.modules, _load_provider_module(self.root)),
+            patch.dict(os.environ, {"AGY_TEST_LOG": str(self.log_path)}),
+            patch("agy_provider.sessions.discover", AsyncMock(
+                return_value=LaunchInfo("fake", "agy 1.5.30", False))),
+            patch("agy_provider.sessions.launch_args") as launch,
+        ):
+            sys.modules.pop("agy_provider.provider", None)
+            mod = importlib.import_module("agy_provider.provider")
+            self.addCleanup(mod.configure, mod._settings)
+            mod.configure(Settings(auth_bridge=False))
+            provider = mod.AgyProvider({"id": "issue104", "model": "gemini-test"}, {})
+            self.addAsyncCleanup(provider.terminate)
+            for scenario, prefix in (
+                ("terminal-region", ""),
+                ("terminal-region-after-text", "partial answer\n"),
+            ):
+                with self.subTest(scenario=scenario):
+                    launch.return_value = [sys.executable, str(FIXTURE), scenario]
+                    chunks = []
+                    with self.assertRaises(AgyError) as caught:
+                        async for chunk in provider.text_chat_stream(prompt="hello", session_id=scenario):
+                            chunks.append(chunk.completion_text)
+                    self.assertEqual("".join(chunks), prefix)
+                    self.assertEqual(caught.exception.code, "REGION")
+                    self.assertIs(caught.exception.no_retry, bool(prefix))
+                    self.assertIs(caught.exception.no_fallback, bool(prefix))
+                    telemetry = provider.runtime.telemetry
+                    record = telemetry.history[-1]
+                    self.assertEqual(record["status"], "error")
+                    self.assertEqual(record["error_code"], "REGION")
+                    self.assertEqual(telemetry.safe_recent_turns(1)[0]["error_code"], "REGION")
+                    self.assertEqual(record["stop_reason"], "end_turn")
+                    self.assertEqual(record["filtered_notice_count"], 1)
+                    self.assertIs(record["body_seen"], bool(prefix))
+                    self.assertIs(record["fallback_allowed"], not prefix)
+                    self.assertNotIn("User location", json.dumps(record))
+            self.assertEqual(len(self._read_prompts()), 2)
 
     async def test_empty_first_executes_once_duplicate_zero_and_recovers_after_ttl(self):
         now = [100.0]

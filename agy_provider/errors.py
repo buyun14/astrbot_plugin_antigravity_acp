@@ -71,6 +71,7 @@ _MESSAGES = {
     "QUOTA": "AGY 账号额度不足，请检查官方 CLI 的额度状态。",
     "RATE_LIMIT": "AGY 请求受限，请稍后再试。",
     "TIMEOUT": "AGY 上游请求超时，请检查当前网络与 CLI 状态。",
+    "REGION": "AGY 上游服务不支持当前地区，请检查 AstrBot 的网络出口地区或代理节点地区。",
     "UNSUPPORTED": "此 AGY 版本不支持所需 ACP 方法，请升级 CLI。",
     "UPSTREAM": "AGY 返回错误；请在本机 CLI 检查登录、网络与模型可用性。",
 }
@@ -222,6 +223,8 @@ def remote_error(
          r"(?:exceeded|exhausted|reached|depleted)"),
         ("RATE_LIMIT", r"rate.limit|too.many|\b429\b|resource_exhausted|capacity|\b503\b"),
         ("TIMEOUT", r"timeout|timed.out|deadline"),
+        # The API's location restriction also contains "not supported".
+        ("REGION", r"\b(?:user location is not supported|location is not supported for the api use)\b"),
         ("UNSUPPORTED", r"-32601|method.not.found|not.supported"),
     )
     for code, pattern in patterns:

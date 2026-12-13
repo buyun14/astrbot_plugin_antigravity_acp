@@ -60,6 +60,7 @@ export const supervisionLabels = {windows_job: "Windows Job Object", windows_tas
 export const minimalToolsLabels = {inactive: "未启用精简", flag_available_unverified: "支持参数（待验收）", unsupported: "CLI 不支持"};
 export const faultLabels = {
   RATE_LIMIT: "请求受限", QUOTA: "额度不足", AUTH: "认证失败", AUTH_BRIDGE: "认证桥接失败",
+  REGION: "出口地区不受支持",
   TIMEOUT: "请求超时", NETWORK: "网络异常", PROXY: "代理异常", PROXY_AUTH: "代理认证失败",
   TLS: "证书/TLS 异常", TRANSPORT: "传输中断", BACKPRESSURE: "并发过载", BUSY: "实例忙碌",
   CANCELLED: "已取消", EMPTY: "空响应", UPSTREAM: "上游异常", PROTOCOL: "协议异常",
@@ -276,7 +277,7 @@ export function panelRouting(config, monitor) {
 const diagErrorCodes = new Set(`
   AUTH AUTH_BRIDGE BACKPRESSURE BUSY CANCELLED CLOSED CONFIG EMPTY IMAGE_CAPABILITY
   INPUT INPUT_LIMIT LAUNCH LOGIN_EXPIRED LOGIN_URL MODEL NOT_INSTALLED NO_MODELS
-  OUTPUT_LIMIT PERMISSION PROTOCOL RATE_LIMIT QUOTA STARTUP_EXIT STOP TIMEOUT
+  OUTPUT_LIMIT PERMISSION PROTOCOL RATE_LIMIT QUOTA REGION STARTUP_EXIT STOP TIMEOUT
   TOOLS_DISABLED TOOL_ARGUMENTS TOOL_BUDGET TOOL_CANCELLED TOOL_CHOICE
   TOOL_CONCURRENCY TOOL_CONTEXT TOOL_DUPLICATE TOOL_HISTORY TOOL_ID TOOL_PERMISSION
   TOOL_PROTOCOL TOOL_RESULT TOOL_RESULT_LIMIT TOOL_SCHEMA TOOL_SESSION TOOL_STALE

@@ -297,6 +297,10 @@ class RetryNoticeGuard:
 
 
 class TerminalNoticeGuard:
+    max_line_bytes = 4096
+    warning = re.compile(r"⚠\ufe0f?[ \t]+")
+    status_line = re.compile(r"[A-Z]+(?:_[A-Z]+)* \(code [0-9]+\): \S.*")
+    verification = "verification required"
     messages = {
         "there was a network issue connecting to the server, please try again": "NETWORK",
         "our servers are experiencing high traffic right now, please try again in a minute": "RATE_LIMIT",
@@ -306,8 +310,32 @@ class TerminalNoticeGuard:
         self.pending = ""
         self.line_start = True
 
+    def _hold_status_line(self, raw, final):
+        # Fixed prose below can wrap. CLI status headers must fit on one
+        # physical line, excluding leading blank lines and the CRLF delimiter.
+        line = raw.removesuffix("\n").removesuffix("\r").rsplit("\n", 1)[-1]
+        marker = self.warning.match(line.lstrip())
+        if not marker or len(line.encode()) > self.max_line_bytes:
+            return False
+        body = re.sub(r"[ \t]+", " ", marker.string[marker.end():].rstrip())
+        if final or raw.endswith(("\n", "\r")):
+            if body.lower() == self.verification:
+                raise classified_error("AUTH")
+            if self.status_line.fullmatch(body):
+                raise remote_error(body)
+            return False
+
+        # A later chunk can still disprove the header or exceed the byte limit.
+        status, _, tail = body.partition(" ")
+        return self.verification.startswith(body.lower()) or (
+            re.fullmatch(r"[A-Z][A-Z_]*", status)
+            and ("(code ".startswith(tail) or tail.startswith("(code "))
+        )
+
     def _verdict(self, raw, final):
-        if len(raw.encode()) > 4096:
+        if self._hold_status_line(raw, final):
+            return "hold"
+        if len(raw.encode()) > self.max_line_bytes:
             return "emit"
         text = re.sub(r"\s+", " ", raw.replace("\ufe0f", "")).strip().lower()
         marked = text.startswith("⚠")

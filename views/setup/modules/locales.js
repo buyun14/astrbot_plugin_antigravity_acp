@@ -723,6 +723,7 @@ export const messages = {
   "实例忙碌": "Instance busy",
   "空响应": "Empty response",
   "上游异常": "Upstream error",
+  "出口地区不受支持": "Unsupported network exit region",
   "协议异常": "Protocol error",
   "工具权限受限": "Tool permission denied",
   "CLI 已变更，待重新检测": "CLI changed; check again",

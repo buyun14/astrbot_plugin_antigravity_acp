@@ -296,6 +296,8 @@ for line in sys.stdin:
             )
             continue
         if scenario in {
+            "terminal-region",
+            "terminal-region-after-text",
             "retry-quota-only",
             "retry-eof-only",
             "retry-then-answer",
@@ -305,7 +307,10 @@ for line in sys.stdin:
             "retry-multiline-then-answer",
             "retry-eof-terminal",
         }:
+            region = "⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use."
             chunks = {
+                "terminal-region": ("\n" + region,),
+                "terminal-region-after-text": ("partial answer\n", region),
                 "retry-quota-only": (
                     "⚠ API error (attempt 1): UNAVAILABLE ",
                     "(code 503): No capacity available for model gemini-2.5-pro on the server\n",
