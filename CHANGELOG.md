@@ -2,6 +2,16 @@
 
 记录各版本面向用户的功能、修复、兼容性及升级须知。开发过程与测试详情可查阅对应 PR、Issue 和 Actions 历史。
 
+## 0.15.1（2026-12-13）
+
+### 中文
+
+- 修复 AstrBot 4.30 下工具图片预览标签被误拒的问题。工具图片超出预览限制时，AstrBot 会在标签后附加拼图或缩放说明；插件此前会把这类合法返图判为「工具图片消息未通过原始格式校验」，导致后续追问中断。现在按宿主的实际格式接受这些标签，不符合规范的文本仍会被拒绝。感谢 @rainy-rice-moon 提供实现和回归测试。[#103](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/103)
+
+### English
+
+- Fixed valid tool-image preview labels being rejected on AstrBot 4.30. When a tool image exceeds the preview limit, AstrBot appends a montage or resize note to the image label. The plugin previously rejected these valid continuations as a tool-history format mismatch, breaking follow-up turns. These labels are now accepted in the host's actual formats, and non-conforming text is still rejected. Thanks to @rainy-rice-moon for the implementation and regression tests. [#103](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/103)
+
 ## 0.15.0（2026-12-12）
 
 ### 中文
