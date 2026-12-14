@@ -13,7 +13,7 @@ from pathlib import Path
 from astrbot.api import logger
 
 from .builtin_tools import BuiltinDenied, is_known_builtin, supports_read
-from .config import Settings
+from .config import AdminBuiltins, Settings
 from .errors import AgyError, classified_error
 from .failure_guard import FailureGuard, ProbeLease
 from .messages import (
@@ -63,7 +63,7 @@ class Session:
     client: AcpClient | None = None
     broker: ToolBroker | None = None
     tool_hash: str = ""
-    allow_builtins: bool = False
+    allow_builtins: bool | AdminBuiltins = False
     home: Path | None = None
     system_hash: str = ""
     system_structured: bool = False
@@ -399,7 +399,7 @@ class Runtime:
         system: str,
         snapshot=None,
         *,
-        allow_builtins: bool = False,
+        allow_builtins: bool | AdminBuiltins = False,
     ) -> dict:
         async with session.lifecycle:
             return await self._open_unlocked(
@@ -412,7 +412,7 @@ class Runtime:
         system: str,
         snapshot=None,
         *,
-        allow_builtins: bool = False,
+        allow_builtins: bool | AdminBuiltins = False,
     ) -> dict:
         start_epoch = self.model_epoch
         # 先使旧句柄和本代结算失效，再等待旧 client 清理。
@@ -439,7 +439,8 @@ class Runtime:
             and self.settings.enable_tools
             and self.settings.builtin_search_web == "allow"
         )
-        tools_mode = has_mcp or read_allowed or search_allowed
+        admin_tools = isinstance(allow_builtins, AdminBuiltins) and self.settings.enable_tools
+        tools_mode = has_mcp or read_allowed or search_allowed or admin_tools
         def create_home():
             # The lifecycle lock covers the worker until it has stopped writing.
             # Publish ownership immediately after exclusive directory creation.
@@ -447,6 +448,7 @@ class Runtime:
             populate_home(
                 session.home, system, tools_mode=tools_mode, settings=self.settings,
                 read_allowed=read_allowed, search_allowed=search_allowed, has_mcp=has_mcp,
+                admin_tools=admin_tools,
             )
 
         try:
@@ -468,7 +470,9 @@ class Runtime:
                 raise cli_changed()
             servers = []
             if tools_mode:
-                session.broker = ToolBroker(snapshot or ToolSnapshot(None), self.settings)
+                session.broker = ToolBroker(
+                    snapshot or ToolSnapshot(None), self.settings, admin_tools=admin_tools,
+                )
                 if read_allowed and session.client.verified_read:
                     session.broker.read_workspace = session.home / "workspace"
                 session.broker.client = session.client
@@ -485,7 +489,7 @@ class Runtime:
             if session.broker:
                 session.broker.session_id = session.client.session_id
             session.tool_hash = snapshot.fingerprint if has_mcp else ""
-            session.allow_builtins = bool(allow_builtins)
+            session.allow_builtins = allow_builtins
             if self.stopped:
                 raise AgyError("CLOSED", "插件已停用。")
             # 普通聊天的 session/new 已包含目录，避免再分配临时 CLI。
@@ -622,7 +626,7 @@ class Runtime:
         request_fingerprint: str | None = None,
         continuation: bool = False,
         claimed_half_open: ProbeLease | None = None,
-        allow_builtins: bool = False,
+        allow_builtins: bool | AdminBuiltins = False,
         host_signal: asyncio.Event | None = None,
         finalizing: bool = False,
         late_tool_result: bool = False,

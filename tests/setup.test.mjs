@@ -1954,7 +1954,7 @@ test("tool policy folds locked unsupported builtins into drawer only when group 
   const nodes = collectNodes(ui.get("tool-policy-list"));
   const drawers = nodes.filter(n => n.tag === "details" && hasClass(n, "tool-locked-drawer"));
   assert.equal(drawers.length, 1);
-  assert.equal(collectNodes(drawers[0]).find(n => n.tag === "summary").textContent, "固定拒绝的内置工具（2 项）");
+  assert.equal(collectNodes(drawers[0]).find(n => n.tag === "summary").textContent, "普通会话禁用的内置工具（2 项）");
   const drawerRowIds = collectNodes(drawers[0]).filter(n => n.tag === "code").map(n => n.textContent);
   assert.deepEqual(drawerRowIds, ["write_file", "run_command"]);
 });

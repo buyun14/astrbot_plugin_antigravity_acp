@@ -175,6 +175,21 @@ for line in sys.stdin:
             block_types=[b.get("type") for b in blocks if isinstance(b, dict)],
         )
         cur = active_scenario()
+        if cur == "admin-native":
+            call = {"toolCallId": f"native-{prompt_seq}", "name": "invoke_subagent",
+                    "status": "pending", "rawInput": {"task": "synthetic"}}
+            send({"method": "session/update", "params": {"sessionId": "fake-session",
+                  "update": {**call, "sessionUpdate": "tool_call"}}})
+            send({"id": 712, "method": "session/request_permission", "params": {
+                "sessionId": "fake-session", "toolCall": call,
+                "options": [{"kind": "allow_always", "optionId": "always"},
+                            {"kind": "allow_once", "optionId": "once"}]}})
+            decision = json.loads(next(sys.stdin))["result"]["outcome"]
+            if decision != {"outcome": "selected", "optionId": "once"}:
+                raise SystemExit(24)
+            send({"method": "session/update", "params": {"sessionId": "fake-session",
+                  "update": {"sessionUpdate": "tool_call_update", "toolCallId": call["toolCallId"],
+                             "status": "completed"}}})
         if cur in {"builtin-search", "builtin-search-over-budget"}:
             for index in range(2 if cur == "builtin-search-over-budget" else 1):
                 call = {"toolCallId": f"search-{prompt_seq}-{index}", "name": "search_web", "kind": "search"}

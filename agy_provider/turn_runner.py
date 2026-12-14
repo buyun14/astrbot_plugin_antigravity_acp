@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 
 from .builtin_tools import BuiltinDenied, is_known_builtin
+from .config import AdminBuiltins
 from .errors import AgyError, classified_error
 from .failure_guard import ProbeLease
 from .messages import (
@@ -70,7 +71,7 @@ class TurnExecutionState:
     request_fingerprint: str | None = None
     continuation: bool = False
     claimed_half_open: ProbeLease | None = None
-    allow_builtins: bool = False
+    allow_builtins: bool | AdminBuiltins = False
     host_signal: asyncio.Event | None = None
     finalizing: bool = False
     late_tool_result: bool = False
@@ -220,7 +221,7 @@ async def prepare_turn_prompt(runtime, session, state: TurnExecutionState, hooks
         try:
             if state.allow_builtins:
                 result = await runtime.open(
-                    session, system_for_home, state.snapshot, allow_builtins=True,
+                    session, system_for_home, state.snapshot, allow_builtins=state.allow_builtins,
                 )
             else:
                 result = await runtime.open(session, system_for_home, state.snapshot)
@@ -498,7 +499,7 @@ async def run_stream_turn(
     request_fingerprint: str | None = None,
     continuation: bool = False,
     claimed_half_open: ProbeLease | None = None,
-    allow_builtins: bool = False,
+    allow_builtins: bool | AdminBuiltins = False,
     host_signal: asyncio.Event | None = None,
     finalizing: bool = False,
     late_tool_result: bool = False,

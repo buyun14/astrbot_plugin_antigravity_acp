@@ -3,6 +3,7 @@
 import asyncio
 import copy
 
+from .config import AdminBuiltins
 from .errors import AgyError
 from .messages import tool_continuation_tail
 from .transport import Event, image_capability
@@ -75,7 +76,7 @@ class ToolTurn:
         logical_request_id=None,
         request_fingerprint=None,
         claimed_half_open=None,
-        allow_builtins: bool = False,
+        allow_builtins: bool | AdminBuiltins = False,
         queue_deadline: float | None = None,
     ):
         self.runtime, self.request, self.key = runtime, request, key
@@ -91,7 +92,7 @@ class ToolTurn:
         self.logical_request_id = logical_request_id
         self.request_fingerprint = request_fingerprint
         self.claimed_half_open = claimed_half_open
-        self.allow_builtins = bool(allow_builtins)
+        self.allow_builtins = allow_builtins
         self.queue = asyncio.Queue(maxsize=128)
         self.resume = asyncio.Event()
         self.done_event = asyncio.Event()
@@ -397,7 +398,7 @@ async def chat_events(
     logical_request_id=None,
     request_fingerprint=None,
     claimed_half_open=None,
-    allow_builtins: bool = False,
+    allow_builtins: bool | AdminBuiltins = False,
     finalizing: bool = False,
     entry_owner=None,
     queue_deadline: float | None = None,

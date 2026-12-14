@@ -6,10 +6,10 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 from .builtin_tools import builtin_tools_configured
-from .config import VALID_THOUGHT_LEVELS
+from .config import AdminBuiltins, VALID_THOUGHT_LEVELS
 from .errors import AgyError
 from .failure_guard import ProbeLease
-from .host_compat import max_steps_notice
+from .host_compat import current_admin_sender, max_steps_notice
 from .media import DeferredHistory, prepare_media
 from .messages import (
     ConversationInput,
@@ -36,7 +36,7 @@ class PreparedHostTurn:
     diagnostic_model: str
     effort: str
     snapshot: ToolSnapshot
-    allow_builtins: bool
+    allow_builtins: bool | AdminBuiltins
     request: ConversationInput
     request_fingerprint: str
     continuation: bool
@@ -295,6 +295,10 @@ async def prepare_host_turn(
             provider._warn_host_turn("AGY enable_tools=false，未向 CLI 提供宿主工具。")
             provider.warned_tools = True
         allow_builtins = bool(tools_for_prompt and builtin_tools_configured(provider.settings))
+        if tools_for_prompt and session_id in provider.settings.admin_builtin_sessions:
+            sender = current_admin_sender(provider, signal, session_id)
+            if sender:
+                allow_builtins = AdminBuiltins(digest(sender))
         tool_preflight_pending = tools_for_prompt and func_tool is not None
         snapshot = ToolSnapshot(func_tool if tools_for_prompt else None)
         tool_preflight_pending = False

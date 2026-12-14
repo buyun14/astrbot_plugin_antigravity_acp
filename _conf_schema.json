@@ -181,10 +181,16 @@
     "hint": "CLI 自动执行搜索，无法在执行前审批。关闭后通过模型护栏和事后中止限制；发现时搜索请求可能已发出。"
   },
   "enable_tools": {
-    "description": "启用工具总闸（宿主 MCP 工具桥与已授权 CLI 原生只读/搜索工具）",
+    "description": "启用工具总闸（宿主 MCP 工具桥与已授权 CLI 原生工具）",
     "type": "bool",
     "default": false,
     "hint": "总闸；非空宿主 MCP 或已启用的原生内置工具时激活工具模式（纯内置模式不启动多余 MCP 子进程）。纯聊天同样使用默认 agent 但不挂载工具桥且保持无工具护栏。POSIX 使用私有 Unix socket，Windows 使用仅绑定 127.0.0.1 的每会话认证桥；宿主工具执行/审批仍交宿主。"
+  },
+  "admin_builtin_sessions": {
+    "description": "管理员 CLI 原生工具白名单（高风险，留空关闭）",
+    "type": "list",
+    "default": [],
+    "hint": "每项填写完整会话 UMO，例 qq:FriendMessage:12345。需开启工具总闸并重载。仅当前 AstrBot 管理员可在匹配会话调用已登记的 CLI 工具，包括终端、文件读写和浏览器，自动批准单次请求，覆盖普通读取和搜索限制。仅用于可信私聊和隔离环境。"
   },
   "session_reuse_mode": {
     "description": "会话复用模式",

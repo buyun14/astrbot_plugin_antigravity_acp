@@ -51,6 +51,36 @@ _patches: dict[type, _Patch] = {}
 _replay_scope: ContextVar[Any] = ContextVar("agy_replay_scope", default=None)
 
 
+def current_admin_sender(provider, signal, session_id) -> str | None:
+    """Verify the sender against the active native runner, never provider kwargs."""
+    scope = _replay_scope.get()
+    if scope is None or not isinstance(signal, asyncio.Event) or signal.is_set():
+        return None
+    runner = scope["runner"]
+    if (
+        getattr(runner, "provider", None) is not provider
+        or getattr(runner, "_abort_signal", None) is not signal
+        or getattr(getattr(runner, "req", None), "session_id", None) != session_id
+    ):
+        return None
+    context = getattr(getattr(runner, "run_context", None), "context", None)
+    event = getattr(context, "event", None)
+    permissions = getattr(context, "permissions", None)
+    if (
+        getattr(event, "unified_msg_origin", None) != session_id
+        or getattr(event, "event_kind", "message") != "message"
+        or getattr(event, "get_extra", lambda key: None)("_api_key_allow_admin_role") is False
+        or (permissions is not None and getattr(permissions, "is_admin", None) is not True)
+    ):
+        return None
+    is_admin = getattr(event, "is_admin", None)
+    sender_id = getattr(event, "get_sender_id", None)
+    if not callable(is_admin) or not callable(sender_id) or is_admin() is not True:
+        return None
+    sender = sender_id()
+    return sender if isinstance(sender, str) and sender.strip() else None
+
+
 def max_steps_notice(provider, signal) -> str | None:
     """Read the native runner's forced step from the current request scope."""
     scope = _replay_scope.get()

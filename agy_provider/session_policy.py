@@ -139,7 +139,7 @@ def classify_rebuild(
                 reasons.append("tool_hash_changed")
         if (
             allow_builtins is not _UNSET
-            and getattr(session, "allow_builtins", False) != bool(allow_builtins)
+            and getattr(session, "allow_builtins", False) != allow_builtins
             and "tool_hash_changed" not in reasons
         ):
             reasons.append("tool_hash_changed")

@@ -16,7 +16,11 @@ Connect AstrBot to the official Google Antigravity CLI (`agy`) over ACP. The plu
 
 - Connects to the official `agy acp` process over stdio and uses the models available to your signed-in account. Supports thinking effort, images sent directly by a user, and host-managed MCP tools.
 - Provides a dashboard for provider setup, session monitoring and controlled rebuilds, account quota (with visibility-aware auto-refresh on CLI ≥ 1.5.22), and local usage history. There is no Node.js build step for deployment.
-- Keeps the CLI's built-in terminal, write-file and browser tools disabled. Other built-in tools are denied by default. See the [Chinese README](README.md#features) for the narrow, version-specific exceptions.
+- Denies native tools by default. Ordinary chats retain the configured read and search restrictions.
+
+**Experimental administrator access** carries the system privileges of the CLI process. Use an isolated environment and trusted private chats. Enable `enable_tools`, enter exact unified message origins in `admin_builtin_sessions` (for example `["qq:FriendMessage:12345"]`), then reload. Clear the list and reload to disable. Wildcards are rejected. Both the current AstrBot administrator role and a matching session are required. Chat-only mode, disabled tools, background wakeups and direct provider calls do not qualify.
+
+This grants access to all registered native tools exposed by the CLI over ACP, including shell, file access, browser, subagents and workflows. It overrides ordinary read and search restrictions and automatically approves matching one-time permission requests. Some actions may run before notification. A dedicated workspace does not confine system access. Shared history and external content can influence tool calls. Interactive slash commands remain unavailable.
 
 This is not a way to share a subscription, rotate accounts, bypass quotas, or impersonate a first-party client. The official CLI owns authentication; AstrBot controls approvals for its own tools.
 

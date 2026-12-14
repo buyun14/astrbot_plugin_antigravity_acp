@@ -311,7 +311,7 @@ export function mountToolPolicy({Option, dom, store, api, recover, toast}) {
         const ul = el("div", "tool-list");
         primaryRows.forEach((row) => ul.append(row));
         const drawer = el("details", "drawer tool-locked-drawer");
-        drawer.append(el("summary", "", t("固定拒绝的内置工具（{0} 项）", [lockedUnsupportedRows.length])));
+        drawer.append(el("summary", "", t("普通会话禁用的内置工具（{0} 项）", [lockedUnsupportedRows.length])));
         const drawerBody = el("div", "drawer-body");
         const lockedUl = el("div", "tool-list");
         lockedUnsupportedRows.forEach((row) => lockedUl.append(row));

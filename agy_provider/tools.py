@@ -83,8 +83,19 @@ class PendingCall:
         return {"role": "assistant", "content": text, "tool_calls": calls}
 
 
+@dataclass
+class _NativeCall:
+    name: str
+    args_hash: str
+    status: str
+    decision: bool | None = None
+
+
 class ToolBroker:
-    def __init__(self, snapshot: ToolSnapshot, settings: Settings):
+    def __init__(self, snapshot: ToolSnapshot, settings: Settings, *, admin_tools=False):
+        self.admin_tools = admin_tools and settings.enable_tools
+        self.native_calls: dict[str, _NativeCall] = {}
+        self.native_seen: set[str] = set()
         self.snapshot, self.settings = snapshot, settings
         self.active_snapshot = snapshot
         self.session_id = None
@@ -118,6 +129,15 @@ class ToolBroker:
     def authorize_permission(self, call: dict, *, verified_read: bool) -> bool:
         """核验已观察调用的状态、参数、当前工具集合与读取预算。"""
         ident = call.get("toolCallId")
+        if self.admin_tools and is_known_builtin(call.get("name")):
+            native = self.native_calls.get(ident)
+            return bool(
+                self.turn_active and not self.closed and native
+                and native.name == call["name"] and native.decision is None
+                and native.status == call.get("status") == "pending"
+                and isinstance(call.get("rawInput", call.get("args")), dict)
+                and all(digest(call[k]) == native.args_hash for k in ("rawInput", "args") if k in call)
+            )
         if call.get("name") == "read_file":
             observed = self.read_calls.get(ident)
             args_key = read_args_digest(call.get("rawInput"))
@@ -151,8 +171,10 @@ class ToolBroker:
         return True
 
     def record_permission_grant(self, call: dict) -> None:
-        """在协议应答前登记一次性读取授权并占用共享预算。"""
-        if call.get("name") == "read_file":
+        """Record a one-time grant. Scoped native calls already reserved their budget."""
+        if self.admin_tools and is_known_builtin(call.get("name")):
+            self.native_calls[call["toolCallId"]].decision = True
+        elif call.get("name") == "read_file":
             ident = call.get("toolCallId")
             self.read_decisions[ident] = True
             self.count += 1
@@ -160,8 +182,12 @@ class ToolBroker:
                 self.on_builtin_call()
 
     def record_permission_denial(self, call: dict) -> None:
-        """为已观察的读取保留拒绝记录，防止后续重复授权。"""
+        """Keep denials final for observed native calls."""
         ident = call.get("toolCallId")
+        if isinstance(ident, str) and ident in self.native_calls:
+            native = self.native_calls[ident]
+            if native.decision is None:
+                native.decision = False
         if isinstance(ident, str) and ident in self.read_calls and not self.read_ledger_full:
             self.read_decisions.setdefault(ident, False)
 
@@ -177,6 +203,7 @@ class ToolBroker:
         self.count = 0
         self.result_bytes = 0
         self.notifications.clear()
+        self.native_calls.clear()
         self.read_calls.clear()
         self.read_args.clear()
         self.search_calls.clear()
@@ -187,6 +214,7 @@ class ToolBroker:
         """结束单轮观察并恢复会话工具快照。"""
         self.active_snapshot = self.snapshot
         self.on_builtin_call = None
+        self.native_calls.clear()
         self.read_calls.clear()
         self.read_args.clear()
         self.search_calls.clear()
@@ -194,7 +222,7 @@ class ToolBroker:
 
     def ledger_near_limit(self, limit: int = 4000) -> bool:
         """判断会话级防重放账本是否达到重建阈值。"""
-        return max(len(self.seen), len(self.read_decisions), len(self.search_seen)) >= limit
+        return max(len(self.seen), len(self.read_decisions), len(self.search_seen), len(self.native_seen)) >= limit
 
     def record_outcome(self, call):
         self.audit[call.id] = call.state
@@ -515,7 +543,7 @@ class ToolBroker:
 
     @property
     def observed_count(self):
-        return len(self.notifications) + len(self.read_calls) + len(self.search_calls)
+        return len(self.notifications) + len(self.read_calls) + len(self.search_calls) + len(self.native_calls)
 
     def observe_read(self, update, ident, raw_name):
         if not self.read_workspace:
@@ -587,11 +615,49 @@ class ToolBroker:
         self.search_seen.add(ident)
         self.search_calls[ident] = status
 
+    def _observe_native(self, update, ident):
+        status = update.get("status")
+        if (not self.turn_active or self.closed or not ident or len(ident) > 256
+                or ident in self.notifications or status not in ("pending", "in_progress", "completed", "failed")):
+            raise BuiltinDenied()
+        previous = self.native_calls.get(ident)
+        if previous:
+            if (update.get("sessionUpdate") != "tool_call_update"
+                    or update.get("name", previous.name) != previous.name
+                    or previous.status in ("completed", "failed")
+                    or (previous.decision is False and status != "failed")
+                    or any(digest(update[k]) != previous.args_hash for k in ("rawInput", "args") if k in update)
+                    or (previous.status == "pending" and status in ("in_progress", "completed")
+                        and previous.decision is not True)):
+                raise BuiltinDenied()
+            previous.status = status
+            return
+
+        args = update.get("rawInput", update.get("args"))
+        if (update.get("sessionUpdate") != "tool_call" or ident in self.native_seen
+                or len(self.native_seen) >= MAX_SESSION_CALLS or not isinstance(args, dict)
+                or status not in ("pending", "in_progress")):
+            raise BuiltinDenied()
+        args_hash = digest(args)
+        if "args" in update and digest(update["args"]) != args_hash:
+            raise BuiltinDenied()
+        # Some CLI tools start before requesting permission. Reserve once at observation.
+        if max(self.count, self.observed_count) >= self.settings.tool_max_calls:
+            raise BuiltinDenied("TOOL_BUDGET", "CLI 原生工具调用超过本轮预算。")
+        self.native_seen.add(ident)
+        self.native_calls[ident] = _NativeCall(update["name"], args_hash, status)
+        self.count += 1
+        if self.on_builtin_call:
+            self.on_builtin_call(observed=True)
+
     def observe(self, update):
         ident = update.get("toolCallId")
         if not isinstance(ident, str):
             raise AgyError("TOOL_PROTOCOL", "工具通知缺少 ID。")
         raw_name = update.get("name")
+        if self.admin_tools and (is_known_builtin(raw_name) or ident in self.native_seen):
+            self._observe_native(update, ident)
+            return
         if raw_name == "search_web" or ident in self.search_seen:
             self.observe_search(update, ident)
             return

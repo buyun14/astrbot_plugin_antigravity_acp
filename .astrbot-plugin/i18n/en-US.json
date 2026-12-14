@@ -87,7 +87,11 @@
     },
     "enable_tools": {
       "description": "Enable the global tool switch",
-      "hint": "Controls host MCP and the authorized CLI read/search tools. Tool mode activates when there are host MCP tools or enabled native tools. Native-only mode does not start an extra MCP subprocess. Chat-only sessions have no tool bridge and keep their guardrails. POSIX uses a private Unix socket; Windows uses a per-session authenticated loopback bridge. AstrBot still handles host tool approvals and execution."
+      "hint": "Controls host MCP and the authorized native CLI tools. Tool mode activates when there are host MCP tools or enabled native tools. Native-only mode does not start an extra MCP subprocess. Chat-only sessions have no tool bridge and keep their guardrails. POSIX uses a private Unix socket; Windows uses a per-session authenticated loopback bridge. AstrBot still handles host tool approvals and execution."
+    },
+    "admin_builtin_sessions": {
+      "description": "Administrator CLI session allowlist (high risk, empty disables)",
+      "hint": "Enter one exact unified message origin per item, e.g. qq:FriendMessage:12345. Enable tools and reload. In listed sessions, AstrBot administrators can use all registered native tools including shell, file writes and browser access. Matching one-time requests are granted automatically, overriding ordinary read/search restrictions. Use only in trusted private chats and isolated environments."
     },
     "session_reuse_mode": {
       "description": "Session reuse mode",

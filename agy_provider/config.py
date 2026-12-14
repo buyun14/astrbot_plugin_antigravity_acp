@@ -14,6 +14,13 @@ VALID_THOUGHT_LEVELS = ("default", *EXPLICIT_THOUGHT_LEVELS)
 
 
 @dataclass(frozen=True)
+class AdminBuiltins:
+    """Bind elevated tool access to one verified sender within a session."""
+
+    sender_hash: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class Settings:
     setup_auto_check: bool = True
     command: str = ""
@@ -31,6 +38,7 @@ class Settings:
     history_bytes: int = 160000
     max_output_bytes: int = 4194304
     enable_tools: bool = False
+    admin_builtin_sessions: tuple[str, ...] = field(default=(), repr=False)
     builtin_read_file: str = "deny"
     builtin_search_web: str = "deny"
     enable_images: bool = False
@@ -99,6 +107,15 @@ class Settings:
             if type(value) is not bool:
                 raise AgyError("CONFIG", f"{key} 必须是布尔值。")
             parsed[key] = value
+        sessions = values.get("admin_builtin_sessions", ())
+        if not isinstance(sessions, (list, tuple)) or any(
+            not isinstance(item, str) or "*" in item
+            or len(parts := item.strip().split(":", 2)) != 3
+            or not all(part.strip() for part in parts)
+            for item in sessions
+        ):
+            raise AgyError("CONFIG", "admin_builtin_sessions 必须是完整的会话 UMO 列表，不支持通配符。")
+        parsed["admin_builtin_sessions"] = tuple(item.strip() for item in sessions)
         read_policy = values.get("builtin_read_file", "deny")
         if read_policy not in ("deny", "allow_once"):
             raise AgyError("CONFIG", "builtin_read_file 应为 deny/allow_once。")
