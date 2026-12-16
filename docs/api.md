@@ -85,7 +85,9 @@ POST `setup/quota-refresh` 仅接受 `csrf` 与可选严格布尔值 `force`，�
 
 CLI 额度桶的 `reset_time` 缺失、为 `null` 或为空字符串时，快照统一返回 `reset_time: null`，仍显示有效的剩余额度比例。倒计时和跨重置点复核需要有效的时间戳。其余必填字段及已提供时间戳继续校验。[额度解析](../agy_provider/quota.py)
 
-查询失败通过 HTTP 200 快照内的脱敏 `error.code/message` 表达，代码见 [quota.py](../agy_provider/quota.py)。同环境的 `TLS`、`NETWORK`、`TIMEOUT` 等暂态失败可保留上次成功值并标 `stale=true`（HTTP 暂态失败时前端同样保留同认证环境最后一次有效结果并标过期）。登录流程、环境变更及额度查询返回 `AUTH` 时废弃旧值，`login_env` 为服务内匿名标记，`env_revision` 随环境失效递增。CLI 文件变化同时废弃额度和冷却；额度自己的 `cli_revision` 随文件变化递增，旧实例的在途查询结果以 `CLI_CHANGED` 丢弃。不可观察的原生认证环境仅在当次响应中返回额度，后续只复用该环境的失败退避状态。插件停用取消查询并清空缓存。
+查询失败通过 HTTP 200 快照内的脱敏 `error.code/message` 表达，代码见 [quota.py](../agy_provider/quota.py)。同环境的 `TLS`、`NETWORK`、`TIMEOUT` 等暂态失败可保留上次成功值并标 `stale=true`（HTTP 暂态失败时前端同样保留同认证环境最后一次有效结果并标过期）。登录流程、环境变更及额度查询返回 `AUTH` 时废弃旧值，`login_env` 为服务内匿名标记，`env_revision` 随环境失效递增。CLI 文件变化同时废弃额度和冷却；额度自己的 `cli_revision` 随文件变化递增，旧实例的在途查询结果以 `CLI_CHANGED` 丢弃。插件停用取消查询并清空缓存。
+
+Windows 上缺少官方认证文件时，CLI 可使用系统钥匙串。服务端按用户和配置目录区分登录环境，成功查询后最多复用额度 60 秒。到期后即使仍在退避，读取快照也会清空 `groups` 和 `fetched_at`，保留重试状态。同一环境下在插件外换号无法即时识别，换号后请手动刷新额度。macOS 和 Linux 缺少认证文件、任一平台无法访问文件元数据或路径为非普通文件时，额度仅随当次查询返回，后续仍保留失败退避状态。
 
 ## 近 24 小时运行统计
 
