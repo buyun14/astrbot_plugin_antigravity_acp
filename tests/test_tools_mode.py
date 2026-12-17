@@ -196,6 +196,53 @@ class ToolsModeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("temporary snapshot", "".join(prompts[i]["texts"]))
             self.assertEqual(prompts[i + 1]["texts"], ["second"])
 
+    async def test_issue107_rebuilt_message_reuses_persisted_user(self):
+        def text(value):
+            return {"type": "text", "text": value}
+
+        with (
+            patch.dict(sys.modules, _load_provider_module(self.root)),
+            patch("agy_provider.sessions.discover",
+                  AsyncMock(return_value=LaunchInfo("fake", "agy 1.5.9", False))),
+            patch("agy_provider.sessions.launch_args",
+                  return_value=[sys.executable, str(FIXTURE), "echo"]),
+        ):
+            sys.modules.pop("agy_provider.provider", None)
+            mod = importlib.import_module("agy_provider.provider")
+            self.addCleanup(sys.modules.pop, "agy_provider.provider", None)
+            mod.configure(Settings(enable_tools=True, auth_bridge=False))
+            self.addCleanup(mod.configure, Settings())
+            provider = mod.AgyProvider({"id": "issue107", "model": "gemini-test"}, {})
+            self.addAsyncCleanup(provider.terminate)
+            tools = SimpleNamespace(tools=[_tool("echo")])
+
+            # Only the original extras retain PrivateAttr after the message is rebuilt.
+            reminder = text("<system_reminder>persistent</system_reminder>")
+            snapshots = [
+                SimpleNamespace(_no_save=True, model_dump=lambda i=i: text(f"snapshot {i}"))
+                for i in range(5)
+            ]
+            saved = [text("prefix"), text("question"), reminder]
+            parts = [*saved, *(p.model_dump() for p in snapshots)]
+            message = SimpleNamespace(role="user", content=parts)
+            with patch.object(provider, "_ensure_message_to_dicts", return_value=[vars(message)]):
+                first = await provider.text_chat(
+                    contexts=[message], extra_user_content_parts=[reminder, *snapshots],
+                    session_id="s",
+                    func_tool=tools, abort_signal=asyncio.Event(),
+                )
+            await provider.text_chat(
+                contexts=[
+                    {"role": "user", "content": saved},
+                    {"role": "assistant", "content": first.completion_text},
+                    {"role": "user", "content": "next"},
+                ],
+                session_id="s", func_tool=tools, abort_signal=asyncio.Event(),
+            )
+            record = provider.runtime.telemetry.history[-1]
+            self.assertEqual(record["history_relation"], "exact")
+            self.assertTrue(record["reused"])
+
     async def test_resolve_tools_mode_truth_table_and_validation(self):
         stubs = _load_provider_module(self.root)
         with patch.dict(sys.modules, stubs):
