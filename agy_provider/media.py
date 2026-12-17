@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 from .errors import AgyError
-from .messages import digest, tool_continuation_tail
+from .messages import digest, is_temporary, tool_continuation_tail
 
 MIMES = {"image/png": "image/png", "image/jpeg": "image/jpeg", "image/jpg": "image/jpeg"}
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -532,6 +532,12 @@ class DeferredHistory:
         return loaded
 
 
+def _image_identity(part):
+    if part["type"] == "historical_image":
+        return part["image_sha256"]
+    return digest({key: part[key] for key in ("type", "mimeType", "data")})
+
+
 class _Images:
     def __init__(self, settings, cache, scope, *, deadline: float | None = None):
         self.settings = settings
@@ -726,6 +732,7 @@ class _Images:
             return value
         result, seen = [], {}
         for raw in value:
+            temporary = is_temporary(raw) and not historical and not best_effort
             part = raw.model_dump() if hasattr(raw, "model_dump") else raw
             if not isinstance(part, dict):
                 raise _error("INPUT", "内容块必须为对象。")
@@ -755,11 +762,7 @@ class _Images:
             elif kind not in {"text", "think"}:
                 raise _error("UNSUPPORTED", "音频、视频、PDF 及未知内容块尚未支持。")
             if dedupe and part.get("type") in {"image", "historical_image"}:
-                identity = (
-                    part["image_sha256"]
-                    if part.get("type") == "historical_image"
-                    else digest(part)
-                )
+                identity = _image_identity(part)
                 if identity in seen:
                     prev_index = seen[identity]
                     if (
@@ -767,9 +770,14 @@ class _Images:
                         and part.get("type") == "image"
                     ):
                         result[prev_index] = dict(part)
+                    if not temporary:
+                        result[prev_index].pop("_no_save", None)
                     continue
                 seen[identity] = len(result)
             result.append(dict(part))
+            # Keep private metadata off cached images and their canonical digests.
+            if temporary:
+                result[-1]["_no_save"] = True
         return result
 
 
@@ -777,12 +785,15 @@ def _merge_parts(left, right):
     if isinstance(left, str):
         left = [{"type": "text", "text": left}] if left else []
     left = list(left or [])
-    images = {part["data"] for part in left if part.get("type") == "image"}
+    images = {part["data"]: i for i, part in enumerate(left) if part.get("type") == "image"}
     for part in right:
         if part.get("type") == "image":
             if part["data"] in images:
+                index = images[part["data"]]
+                if is_temporary(left[index]) and not is_temporary(part):
+                    left[index] = part
                 continue
-            images.add(part["data"])
+            images[part["data"]] = len(left)
         left.append(part)
     return left
 
@@ -868,6 +879,8 @@ async def prepare_media(
             historical=historical, dedupe=index not in tool_image_indices,
         )
     extra_images = _Images(settings, cache, scope) if raw_tail is not None else images
+    if isinstance(extra_parts, tuple):
+        extra_parts = list(extra_parts)
     extras = await extra_images.parts(extra_parts or [])
     if not isinstance(extras, list):
         raise _error("INPUT", "extra_user_content_parts 必须为列表。")
@@ -895,14 +908,14 @@ async def prepare_media(
                 content = latest_user.get("content") if latest_user else None
                 known = (
                     {
-                        part["image_sha256"] if part.get("type") == "historical_image" else digest(part)
+                        _image_identity(part)
                         for part in content
                         if part.get("type") in {"historical_image", "image"}
                     }
                     if isinstance(content, list)
                     else set()
                 )
-                if any(digest(part) not in known for part in additions):
+                if any(_image_identity(part) not in known for part in additions):
                     raise _error("INPUT", "工具续轮不能附加新的图片。")
         extras = []
     return raw_list, extras
