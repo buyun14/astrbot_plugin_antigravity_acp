@@ -17,17 +17,28 @@ def update(value):
 
 
 def call_tool(relay, index):
+    if sys.argv[1:2] == ["--lazy-no-args"]:
+        catalog = relay_call(relay, {"jsonrpc": "2.0", "id": f"list-{index}", "method": "tools/list"})
+        name = sys.argv[2]
+        if name not in {tool["name"] for tool in catalog["result"]["tools"]}:
+            raise SystemExit(12)
+        arguments = None
+        acp_name = "call_mcp_tool"
+        raw_input = {"ServerName": "astrbot", "ToolName": name, "Arguments": None}
+    else:
+        name, arguments = "echo", {"value": "中文 🦊"}
+        acp_name = "mcp_astrbot_echo"
+        raw_input = {"toolSummary": "Echo test", **arguments}
     request = {"jsonrpc": "2.0", "id": index, "method": "tools/call", "params": {
-        "name": "echo", "arguments": {"value": "中文 🦊"}, "_meta": {
+        "name": name, "arguments": arguments, "_meta": {
             "antigravity.google/conversation_id": "tool-session",
             "antigravity.google/root_conversation_id": "tool-session"}}}
     # Real AGY asks ACP permission BEFORE issuing tools/call. Built-in
     # requests above stay denied, but the observed host MCP call must be
     # allowed to reach the relay (host approval still happens later).
     tool_call = {
-        "sessionUpdate": "tool_call", "toolCallId": f"echo-call-{index}",
-        "name": "mcp_astrbot_echo", "status": "pending",
-        "rawInput": {"toolSummary": "Echo test", "value": "中文 🦊"},
+        "sessionUpdate": "tool_call", "toolCallId": f"{name}-call-{index}",
+        "name": acp_name, "status": "pending", "rawInput": raw_input,
     }
     update(tool_call)
     send({"id": f"mcp-permission-{index}", "method": "session/request_permission", "params": {
