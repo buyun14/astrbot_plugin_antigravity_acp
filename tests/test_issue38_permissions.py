@@ -132,6 +132,7 @@ class ReadPermissionTests(unittest.IsolatedAsyncioTestCase):
                 self.broker.observe({"toolCallId": "x", "name": name})
         self.assertTrue(supports_read("1.5.18"))
         self.assertTrue(supports_read("agy 1.5.17"))
+        self.assertTrue(supports_read("agy 1.6.0"))
         self.assertFalse(supports_read("1.5.16"))
         self.assertFalse(supports_read("1.5.19"))
         self.assertEqual(self.broker.count, 0)

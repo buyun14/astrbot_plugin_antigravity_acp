@@ -40,3 +40,9 @@
 
 - **Linux (`1.5.17` / `1.5.18`)**：已完成 ACP 真实探针，`read_file` 与 `search_web` 均可在有/无宿主 MCP 下按契约运行。
 - **Windows / macOS / 未来 CLI 版本（如 `>=1.5.19`）**：未完成实机权限探针，`read_file` 保持 `unverified` 锁定拒绝；待后续实测补证后再逐版本开放。
+
+## 5. CLI 1.6.0 复验（2026-12-18）
+
+实测环境：Linux 容器 `astrbot`（AstrBot 4.30.4，插件 0.15.4），官方 CLI `Antigravity ACP Server 1.6.0`；使用隔离临时工作区与 `allow_builtins=True`，设置 `builtin_read_file=allow_once`、`tool_max_calls=1`，发送一轮模型请求读取顶层 `sample.txt`。
+
+结果：`verified_read=True`、`matched=True`、`calls=1`、`grants=1`、`terminal=end_turn`。`read_file` 在 1.6.0 上仍按原有事前授权时序工作，故将 `1.6.0` 加入 `VERIFIED_READ_VERSIONS`；更晚未验证版本继续锁定，面板确认前仍只提供 `deny`。
