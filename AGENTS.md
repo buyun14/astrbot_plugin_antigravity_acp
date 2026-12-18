@@ -2,7 +2,7 @@
 
 官方 `agy acp` 通过 stdio 接入 AstrBot `agy_acp` Provider。宿主范围为 `>=4.29.4,<4.31`，Python 3.11+。以 [metadata.yaml](metadata.yaml) 和任务基线源码确定当前版本与契约。
 
-v0.15.0 的候选代码在 AstrBot 4.30.0 Linux 容器内使用官方 CLI 1.5.29 验证了图片追问、会话重建和模型目录调度。详情见[长对话与会话诊断验收](docs/testing.md#v0150-长对话与会话诊断验收)。早期工具交接与跨平台证据见[宿主工具与额度回归](docs/testing.md#v0130-宿主工具与额度回归)和[兼容登记](docs/compatibility.md)。
+当前文档基线为 v0.15.4，见[版本变更](CHANGELOG.md#01542026-12-17)。作为历史验收，v0.15.0 的候选代码在 AstrBot 4.30.0 Linux 容器内使用官方 CLI 1.5.29 验证了图片追问、会话重建和模型目录调度。详情见[长对话与会话诊断验收](docs/testing.md#v0150-长对话与会话诊断验收)。早期工具交接与跨平台证据见[宿主工具与额度回归](docs/testing.md#v0130-宿主工具与额度回归)和[兼容登记](docs/compatibility.md)。
 
 ## 必须保持的边界
 

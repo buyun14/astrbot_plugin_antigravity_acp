@@ -33,7 +33,7 @@ flowchart LR
 
 普通 MCP 续轮通过 `ToolTurn.accept()` 审计调用和结果，然后继续同一个 ACP prompt。隔离的两条无工具路径由 `chat_events()` 分派。
 
-AstrBot 可在一条 `role=tool` 结果后附一条图片 `role=user` 消息。标注须匹配本次工具名及文本结果中同序的缓存路径，每张图片须为 data URL。[messages.py](../agy_provider/messages.py) 对 4.30.0 的 `image_url.tool_result_index` 接受整数 `0`，兼容缺省或 `null`。完整交换计入会话基线，跨轮图片以哈希对齐。CLI 声明图片能力时，MCP 结果附带标注与已验证的 PNG/JPEG，否则仅附标注。文本和标注计入 `tool_result_bytes`，图片使用媒体预算，桥响应上限为 15 MiB。
+AstrBot 可在一条 `role=tool` 结果后附一条图片 `role=user` 消息。标注须匹配本次工具名及文本结果中同序的缓存路径，每张图片须为 data URL。兼容 AstrBot 的原图标签，以及符合宿主格式的 3×3 拼图、带尺寸和坐标换算的缩放预览后缀；任意附言或不匹配的工具名和路径仍会被拒绝。[messages.py](../agy_provider/messages.py) 对 4.30.0 的 `image_url.tool_result_index` 接受整数 `0`，兼容缺省或 `null`。完整交换计入会话基线，跨轮图片以哈希对齐。CLI 声明图片能力时，MCP 结果附带标注与已验证的 PNG/JPEG，否则仅附标注。文本和标注计入 `tool_result_bytes`，图片使用媒体预算，桥响应上限为 15 MiB。
 
 | 触发 | 执行与边界 |
 | --- | --- |

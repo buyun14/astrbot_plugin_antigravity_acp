@@ -94,7 +94,7 @@ python -m agy_provider.probe --command /absolute/path/to/agy --timeout 60
 
 「运行监控」会给出近 24 小时最多 100 轮样本中重复出现的主要重建原因。先查看对应调用的当前输入、历史回放和临时上下文字节数。命令转义、图片标注和临时块也消耗 `history_bytes`。遇到 `INPUT_LIMIT` 时优先缩短当前输入或临时块。模型列表刷新报 `BUSY` 时，等待空位后重试即可，已有聊天无需重建。
 
-同会话、同模型/档位、人格和工具连续发送两条短文本，核对 `reused`、`history_relation`、`primary_reason`。反复 `history_rewrite` 时检查真实历史编辑、摘要替换和 `_no_save` 临时文本匹配；`no_identity` 先查宿主会话身份。上游缓存率和 ACP 复用率各有独立口径。见[复用机制](architecture.md#会话历史与防重放)。
+同会话、同模型/档位、人格和工具连续发送两条短文本，核对 `reused`、`history_relation`、`primary_reason`。反复 `history_rewrite` 时检查真实历史编辑、摘要替换和 `_no_save` 临时内容匹配。v0.15.4 对 AstrBot 4.30.x 的 `extra_user_content_parts` 文本与图片恢复临时标记，无法可靠匹配时仍按历史变化处理；`no_identity` 先查宿主会话身份。上游缓存率和 ACP 复用率各有独立口径。见[复用机制](architecture.md#会话历史与防重放)。
 
 <a id="tool_context-after-tool"></a>
 ## 工具成功后报 TOOL_CONTEXT
@@ -122,6 +122,7 @@ python -m agy_provider.probe --command /absolute/path/to/agy --timeout 60
 ### 额度与统计
 
 - 额度先查 `fetched_at`、`stale`、`query_method`、`retry_mode`、`error.code` 及当前登录环境。登录中等待结束；暂态失败遵循 `60s -> 120s -> 240s -> 300s` 冷却或手动刷新；认证错误与旧版不支持自动刷新的 CLI 均不会自动重试，请按提示完成登录或升级 CLI 至 1.5.22+。重置倒计时仅在首次越过重置点后自动触发一次复核，不会因旧重置时间循环查询。见[额度接口](api.md#官方-cli-额度)。
+- Windows 使用官方钥匙串且没有凭据文件时，成功快照仍按当前用户和配置目录保留，最长 60 秒。在插件外切换钥匙串账号后，手动刷新，不要把上一份快照当成新账号额度。
 - 额度比例可见而缺少重置时间时，检查快照是否为 `reset_time: null`。这是 CLI 省略该字段时的有效结果。若返回 `QUOTA_FORMAT`，用脱敏的合成样本核对插件版本、必填字段和时间戳格式。[额度接口](api.md#官方-cli-额度)
 - 查询失败先看插件日志中的 `AGY quota stage=... method=...` 行：`resolve`/`version` 表示 CLI 定位或版本探测，`usage` 表示官方 `agy usage --json`（≥ 1.5.22）或兼容 `-p "/usage"`（1.5.17～1.5.21）调用，`method=usage_subcommand` 失败不会回退到旧版 `/usage`；`cleanup` 告警只说明临时目录未删净，不影响已解析结果。普通 `/agy quota` 与自动刷新复用 60 秒成功缓存并受失败冷却约束；要绕过缓存和冷却立即重查，用管理员命令 `/agy quota refresh`（并发刷新仍合并）。
 - 「仅内存统计」核对实例身份标记、数据目录和 SQLite 文件/旁路文件的权限、类型及锁。纠正故障后重载再检查，保留统计文件。每日库故障单独呈现。活跃会话池和上下文应从新运行时建立。见[保留上限与降级](architecture.md#监控明细存储)。

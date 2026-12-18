@@ -148,6 +148,19 @@ git diff --check
 - **会话池与工具**　单并发测试中暂停目录握手，原聊天保留客户端，查询收到 `BUSY`。另一轮聊天握手在租约释放前唤醒了等待者。合成 MCP 工具一次交接、执行和回填的验证使用较早的 `335e9dc`。这两类测试均在隔离会话执行。
 - **覆盖范围**　以上记录不涵盖原生 Windows 或 macOS 上的真实 CLI、真实 Dashboard 登录交互、外部聊天平台端到端消息和长期高并发运行。
 
+### v0.15.1 至 v0.15.4 与本基线的新增证据
+
+下表区分发布记录、离线回归与真实 CLI 探针，不将较晚合入同版本主线的补丁视为发布包已包含。未列出的线上场景不视为通过。
+
+| 版本或变更 | 已有证据 | 仍待验证 |
+| --- | --- | --- |
+| v0.15.1 / [PR #103](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/103) | AstrBot 4.30 契约与工具链定向回归，覆盖合法预览标签、错误标签与历史消息。 | 真实模型能看到 CLI 落盘返图并非本次验收范围。 |
+| v0.15.2 / [#104](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/104) | [发布记录](../CHANGELOG.md#01522026-12-13)和离线测试入口见[故障定位索引](troubleshooting.md#故障定位索引)。 | 不用实际账号触发地区或账号限制来验收；没有已核实的生产验收记录。 |
+| v0.15.3 / [#105](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/105) | [发布记录](../CHANGELOG.md#01532026-12-16)与[额度回归](../tests/test_issue38_quota.py)覆盖 Windows 缺少凭据文件的缓存路径。 | 未核实对应版本原生 Windows 钥匙串换号实测。 |
+| v0.15.4 / [PR #108](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/108) | PR 记录验证宿主重建后的临时块不污染历史并保持真实演变的重建边界。 | PR 未覆盖报告方的真实 Windows、AstrBot 4.30.5、CLI 1.5.32 组合。 |
+| [PR #111](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/111) | 离线回归覆盖当轮取证材料及无参懒加载 MCP 工具的调用和回填。 | 未以该记录作为 #110 报告环境端到端通过的依据。 |
+| [PR #112](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/112) | Linux、CLI 1.6.0 隔离探针读取合成文本：一次事前授权、一次工具调用、正常结束。宿主热重载后的策略仍为拒绝。 | 不代表原生 Windows/macOS、其他 CLI 版本或聊天链路已验证。 |
+
 ## 交付报告
 
 按改动范围写基线/交付 SHA、源码和测试依据、命令/退出码及各环境结果，列出仍未知的事项和回滚路径。文档提交可直接 revert。行为回滚保留宿主配置、登录态及统计文件。
