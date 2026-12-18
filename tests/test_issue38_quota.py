@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from tests import astrbot_stub  # noqa: F401
@@ -24,6 +25,7 @@ class QuotaTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.service = quota.QuotaService(Settings())
         self.addAsyncCleanup(self.service.close)
+        self.real_environment = quota._environment
         self.environment = self.enterContext(patch.object(quota, "_environment", return_value=(("test",), True)))
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.binary = Path(directory) / "agy"
@@ -34,6 +36,107 @@ class QuotaTests(unittest.IsolatedAsyncioTestCase):
         self.groups = quota._groups(SAMPLE.read_bytes(), exit_code=0)
         self.usage = quota._usage
         self.query = self.enterContext(patch.object(quota, "_usage", AsyncMock(return_value=self.groups)))
+
+    def use_local_home(self, platform):
+        home = self.binary.parent
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        self.env = {"HOME": str(home)}
+        self.enterContext(patch.object(quota, "os", SimpleNamespace(name=platform, environ=self.env)))
+        self.environment.side_effect = self.real_environment
+        self.version.return_value = "1.5.32"
+        return home / ".gemini/antigravity-cli/antigravity-oauth-token"
+
+    async def test_windows_missing_token_caches_only_within_ttl(self):
+        self.use_local_home("nt")
+        self.assertTrue(quota._environment()[1])
+        clock = self.enterContext(patch.object(quota, "time"))
+        clock.monotonic.return_value = 100
+        result = await self.service.refresh(force=True)
+        self.assertEqual(result["groups"], self.groups)
+        self.assertTrue(result["fetched_at"])
+        self.assertTrue(result["auto_refresh_supported"])
+        for now in (100.4, 159.99):
+            clock.monotonic.return_value = now
+            self.assertEqual(self.service.snapshot(), result)
+            self.assertEqual(await self.service.refresh(), result)
+        self.query.assert_awaited_once()
+
+        clock.monotonic.return_value = 160
+        expired = self.service.snapshot()
+        self.assertIsNone(expired["fetched_at"])
+        self.assertEqual(expired["groups"], [])
+        self.assertEqual(expired["env_revision"], result["env_revision"])
+        self.assertTrue(expired["auto_refresh_supported"])
+        self.assertEqual((await self.service.refresh())["groups"], self.groups)
+        self.assertEqual(self.query.await_count, 2)
+
+    async def test_windows_keyring_expiry_does_not_extend_or_reset_cooldown(self):
+        self.use_local_home("nt")
+        clock = self.enterContext(patch.object(quota, "time"))
+        clock.monotonic.return_value = 100
+        await self.service.refresh()
+        clock.monotonic.return_value = 150
+        self.query.side_effect = AgyError("NETWORK", "offline")
+        self.assertEqual((await self.service.refresh(force=True))["retry_mode"], "cooldown")
+        clock.monotonic.return_value = 160
+        blocked = await self.service.refresh()
+        self.assertEqual(blocked["groups"], [])
+        self.assertIsNone(blocked["fetched_at"])
+        self.assertEqual(blocked["retry_after_seconds"], 50)
+        self.assertEqual(self.query.await_count, 2)
+
+    async def test_windows_keyring_profile_changes_and_auth_clear_cache(self):
+        self.use_local_home("nt")
+        for name in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "HOME"):
+            with self.subTest(name=name):
+                before = await self.service.refresh()
+                self.env[name] = "other-profile"
+                changed = self.service.snapshot()
+                self.assertGreater(changed["env_revision"], before["env_revision"])
+                self.assertNotEqual(changed["login_env"], before["login_env"])
+                self.assertNotIn("other-profile", str(changed))
+                self.assertIsNone(changed["fetched_at"])
+                self.assertEqual(changed["groups"], [])
+        await self.service.refresh()
+        self.query.side_effect = AgyError("AUTH", "expired")
+        failed = await self.service.refresh(force=True)
+        self.assertEqual(failed["error"]["code"], "AUTH")
+        self.assertEqual(failed["retry_mode"], "manual")
+        self.assertEqual(failed["groups"], [])
+        self.assertIsNone(self.service.snapshot()["fetched_at"])
+
+    async def test_windows_missing_token_distinct_from_errors_and_non_regular_paths(self):
+        target = self.use_local_home("nt")
+        for error in (PermissionError, NotADirectoryError, OSError):
+            with self.subTest(error=error):
+                before = await self.service.refresh()
+                with patch.object(Path, "lstat", side_effect=error):
+                    self.assertFalse(quota._environment()[1])
+                    blocked = self.service.snapshot()
+                    self.assertGreater(blocked["env_revision"], before["env_revision"])
+                    self.assertEqual(blocked["groups"], [])
+                    self.assertIsNone(blocked["fetched_at"])
+        await self.service.refresh()
+        target.mkdir(parents=True)
+        self.assertFalse(quota._environment()[1])
+        self.assertEqual(self.service.snapshot()["groups"], [])
+        self.assertEqual((await self.service.refresh())["groups"], self.groups)
+        self.assertIsNone(self.service.snapshot()["fetched_at"])
+
+    async def test_posix_missing_token_stays_unobservable_and_file_replacement_invalidates(self):
+        target = self.use_local_home("posix")
+        self.assertFalse(quota._environment()[1])
+        self.assertEqual((await self.service.refresh())["groups"], self.groups)
+        self.assertEqual(self.service.snapshot()["groups"], [])
+        target.parent.mkdir(parents=True)
+        target.touch()
+        self.assertTrue(quota._environment()[1])
+        cached = await self.service.refresh()
+        self.assertEqual(self.service.snapshot(), cached)
+        replacement = target.with_suffix(".new")
+        replacement.touch()
+        replacement.replace(target)
+        self.assertIsNone(self.service.snapshot()["fetched_at"])
 
     def test_quota_defaults_to_the_astrbot_logger(self):
         from astrbot.api import logger

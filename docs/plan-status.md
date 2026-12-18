@@ -1,11 +1,17 @@
 # 计划与历史资料状态索引
 
-2026-12-12 的版本为 [v0.15.0](../CHANGELOG.md#01502026-12-12)，宿主范围为 `>=4.29.4,<4.31`。当前实现与入口以 [AGENTS.md](../AGENTS.md) 为准。下列证据适用于各自的提交、环境和场景。Issue 的关闭与验收是独立状态。
+当前审计基线为 [v0.15.4（2026-12-17）](../CHANGELOG.md#01542026-12-17)，宿主范围为 `>=4.29.4,<4.31`。当前实现与入口以 [AGENTS.md](../AGENTS.md) 为准。下列证据适用于各自的提交、环境和场景。Issue 的关闭与验收是独立状态。
 
 ## 近期已实现及证据范围
 
 | Issue / PR | 已实现 | 已验证与仍缺证据 |
 | --- | --- | --- |
+| [PR #103](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/103) | v0.15.1 工具图片预览标签 | AstrBot 4.30 拼图与缩放标签的正反例、历史回填定向测试见 PR；不代表已验证真实工具返图。 |
+| [Issue #104](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/104) | v0.15.2 地区限制、账号风险与首次使用确认 | 发布行为见变更日志；本记录未独立复验线上受限账号。 |
+| [Issue #105](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/105) | v0.15.3 Windows 钥匙串额度快照 | 源码与离线断言可核对；未取得约定版本的原生 Windows 钥匙串实机验收记录。 |
+| [Issue #107](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/107) / [PR #108](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/108) | v0.15.4 恢复临时用户块标记 | 定向回归覆盖宿主重建载荷；PR 未在报告方的真实 Windows 环境验证。 |
+| [Issue #110](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/110) / [PR #111](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/111) | 基线已有的取证链路回归及排障说明 | 覆盖当轮材料、懒加载无参取证与结果回填；不能据此判定报告场景已解决。 |
+| [PR #112](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/112) | 基线已有 Linux CLI 1.6.0 的只读单次授权验证 | 真实 CLI 隔离探针通过，默认仍拒绝。未验证其他新版本及聊天端到端。 |
 | [#101](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/101) / [PR #102](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/102) | 聊天优先的模型目录刷新、最终文本预算、历史图片按需重放、重建原因统计与实例能力预览 | `83e5865` 通过两版宿主源码契约和 Linux 容器验收。见 [v0.15.0 验收](testing.md#v0150-长对话与会话诊断验收)。 |
 | [#98](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/98) / [PR #99](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/99) | 分阶段提取纯逻辑叶模块（`tool_schema`、`tool_snapshot`、`session_policy`）、共享宿主注册表（`host_registry`）、单轮流式编排（`turn_runner`）与宿主请求标准化（`host_turn`），收敛 `ToolBroker` 权限账本并锁定三层依赖边界，保留原有公开接口及配置兼容 | `1a5264a` 通过 Windows（610 项含 33 跳过）/Linux 容器（610 项含 25 跳过）离线全量、Node `97/97`、AstrBot `4.30.0` runner 契约及官方 AGY CLI `1.5.27` 两轮复用与 MCP 工具桥实测；`b6e6ff1` PR 矩阵 CI（14/14）及 `gpt-6.2-sol` (`xhigh`) 最终只读审核通过（0 阻断）。`b6e6ff1` 未重跑真实 CLI；Windows/macOS 实机、真实 WebUI iframe 与生产长程并发待实机补充。见[架构重构验收](testing.md#98-核心架构与模块边界重构验收pr-99)。 |
 | [#91](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/91) / [#93](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/93) / [#94](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/94) | 兼容懒加载宿主工具调用和空参数，支持指定工具提前加载，保留无重置时间的额度桶 | 官方 AGY CLI 1.5.26 在 Linux 隔离会话通过两种 MCP 调用和空参数交接。额度缺省字段的行为由回归测试覆盖。完整 CI 与实测范围见 [v0.13.0 验收](testing.md#v0130-宿主工具与额度回归)。 |

@@ -17,6 +17,7 @@ from .messages import (
     has_tool_image_markers,
     tool_continuation_tail,
 )
+from .messages import is_temporary as _is_temporary
 from .models import split_model_effort
 from .process import _join_owned
 from .system_prompt import filter_host_capabilities
@@ -51,63 +52,81 @@ class PreparedHostTurn:
     queue_deadline: float
 
 
-def _is_temporary(part):
-    if isinstance(part, dict):
-        return part.get("_no_save") is True
-    return getattr(part, "_no_save", False) is True
+def _field(obj, name):
+    return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+
+
+def _part_key(part):
+    """只比较实际输入内容，不要求序列化保留私有属性。"""
+    if hasattr(part, "model_dump"):
+        part = part.model_dump()
+    kind = _field(part, "type")
+    if kind == "text":
+        value = _field(part, "text")
+        return (kind, value) if isinstance(value, str) else None
+    if kind == "image_url":
+        url = _field(_field(part, "image_url"), "url")
+        return (kind, url) if isinstance(url, str) else None
+    if kind == "image":
+        mime, data = _field(part, "mimeType"), _field(part, "data")
+        if isinstance(mime, str) and isinstance(data, str):
+            return kind, mime, data
+    return None
 
 
 def _temporary_extra_indices(content, extras):
-    """匹配 AstrBot 组装的可选提示词、文本附加项和图片布局。"""
-    if not isinstance(extras, list) or not any(_is_temporary(p) for p in extras):
+    """从两端按顺序精确匹配附加块，不猜测有歧义的回放内容。"""
+    if not isinstance(extras, (list, tuple)) or not any(_is_temporary(p) for p in extras):
         return []
-    blocks = [p.model_dump() if hasattr(p, "model_dump") else p for p in extras]
-    if not all(isinstance(p, dict) and p.get("type") == "text" for p in blocks):
+    keys = [_part_key(p) for p in content]
+    targets = [(_part_key(p), _is_temporary(p)) for p in extras]
+    if any(key is None for key, _ in targets):
         return []
 
-    texts = []
-    for part in content:
-        if not isinstance(part, dict) or part.get("type") != "text":
-            break
-        texts.append(part.get("text"))
-    if any(
-        not isinstance(p, dict) or p.get("type") not in {"image", "image_url"}
-        for p in content[len(texts) :]
-    ):
-        return []
-    offset = len(texts) - len(blocks)
-    if offset not in (0, 1) or texts[offset:] != [p.get("text") for p in blocks]:
-        return []
-    return [offset + i for i, p in enumerate(extras) if _is_temporary(p)]
+    def match(indices, blocks):
+        positions = []
+        for key, temporary in blocks:
+            index = next((i for i in indices if keys[i] == key), None)
+            if index is None:
+                return []
+            if temporary:
+                positions.append(index)
+        return positions
+
+    indices = range(len(keys))
+    first = match(iter(indices), targets)
+    last = match(reversed(indices), reversed(targets))
+    # 紧邻的同文块留下的内容完全相同，沿用 4.29.4 的追加顺序，保留前面的原文。
+    return [
+        j for i, j in zip(first, reversed(last))
+        if i == j or (j == i + 1 and keys[i][0] == "text" and not _is_temporary(content[i]))
+    ]
 
 
 def _restore_user_text_markers(message, original, extras):
-    """恢复 AstrBot 将消息序列化为字典时丢失的持久化标记。"""
+    """优先核验原消息上的标记，重建的 Message 和字典均可从附加块补全。"""
     content = message.get("content")
-    if message.get("role") != "user" or not isinstance(content, list):
+    if (
+        message.get("role") != "user" or _field(original, "role") != "user"
+        or not isinstance(content, list)
+    ):
         return message
 
-    if isinstance(original, dict):
-        # 模态过滤器已将消息对象序列化，runner 同时传入原始附加内容供核验。
-        if original.get("role") != "user" or any(_is_temporary(p) for p in content):
-            return message
-        marked = _temporary_extra_indices(content, extras)
-    else:
-        source = getattr(original, "content", None)
-        if (
-            getattr(original, "role", None) != "user"
-            or not isinstance(source, list)
-            or len(source) != len(content)
-        ):
-            return message
-        marked = [i for i, p in enumerate(source) if _is_temporary(p)]
-
-    if not marked:
-        return message
+    parts = _field(original, "content")
     restored = list(content)
-    for index in marked:
-        part = content[index]
-        if isinstance(part, dict) and part.get("type") == "text":
+    if parts is not content and isinstance(parts, list) and len(parts) == len(content):
+        for i, part in enumerate(parts):
+            if not _is_temporary(part) or not isinstance(content[i], dict):
+                continue
+            key = _part_key(part)
+            if key is not None and key == _part_key(content[i]):
+                restored[i] = {**content[i], "_no_save": True}
+
+    for index in _temporary_extra_indices(restored, extras):
+        part = restored[index]
+        if hasattr(part, "model_dump"):
+            part = part.model_dump()
+        if isinstance(part, dict):
             restored[index] = {**part, "_no_save": True}
     return {**message, "content": restored}
 
@@ -262,9 +281,9 @@ async def prepare_host_turn(
             message.get("role") == "tool" for message in raw_contexts
         )
         if prompt is None and raw_tail is not None and raw_tail.has_images:
-            original_parts = getattr(contexts[-1], "content", None)
+            original_parts = _field(contexts[-1], "content")
             if isinstance(original_parts, list) and any(_is_temporary(p) for p in original_parts):
-                raise AgyError("TOOL_HISTORY", "工具图片标注不能包含临时文本。")
+                raise AgyError("TOOL_HISTORY", "工具图片消息不能包含临时块。")
         if (
             owns_existing_turn and final_notice is None and not tool_calls_result
             and prompt is None and raw_tail is None

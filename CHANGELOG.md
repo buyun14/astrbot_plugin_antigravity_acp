@@ -2,6 +2,46 @@
 
 记录各版本面向用户的功能、修复、兼容性及升级须知。开发过程与测试详情可查阅对应 PR、Issue 和 Actions 历史。
 
+## 0.15.4（2026-12-17）
+
+### 中文
+
+- **修复 AstrBot 4.30.x 下临时用户内容导致每轮会话重建的问题。** 当其他插件通过 `extra_user_content_parts` 为当前轮注入临时文本或图片时，宿主在传递或重建消息过程中可能丢失临时标记，使插件误判历史被改写、每轮重建原生会话并失去缓存复用。现在插件会精确核对并还原临时标记、将其排除在历史回放比对之外，恢复会话复用与缓存命中；存在歧义时仍保守触发重建，不误删真实用户输入。[#107](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/107)
+
+**升级说明**
+
+- 继续支持 AstrBot `>=4.29.4,<4.31` 和 Python 3.11+。更新后重载插件即可，现有配置、实例和默认权限保持不变；本次没有新增配置项。
+- 如需回退，保留配置和数据目录，重新安装 [v0.15.3](https://github.com/sl251/astrbot_plugin_antigravity_acp/releases/tag/v0.15.3) 并重载插件。
+
+### English
+
+- **Fix per-turn session rebuilds triggered by temporary user content on AstrBot 4.30.x.** When other plugins inject temporary text or images into the current turn via `extra_user_content_parts`, the host may lose the temporary markers while serializing or rebuilding messages, causing the plugin to treat the conversation as rewritten, rebuild the native session every turn, and lose cache reuse. The plugin now matches and restores those temporary markers accurately so they are excluded from history replay checks, restoring session reuse and cache hits while staying conservative whenever content is ambiguous to avoid dropping real user input. [#107](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/107)
+
+**Upgrading**
+
+- AstrBot `>=4.29.4,<4.31` and Python 3.11+ remain supported. Reload the plugin after updating. Existing settings, instances and default permissions carry over; no new configuration options were added.
+- To roll back, keep your configuration and data directories, reinstall [v0.15.3](https://github.com/sl251/astrbot_plugin_antigravity_acp/releases/tag/v0.15.3) and reload the plugin.
+
+## 0.15.3（2026-12-16）
+
+### 中文
+
+- **修复 Windows 系统钥匙串登录时账号额度闪烁后消失的问题。** Windows 上官方 CLI 使用系统钥匙串保存登录凭据、本地不存在 `antigravity-oauth-token` 文件时，手动或自动刷新额度成功后，缓存此前会被立即清空，导致监控页额度卡片短暂显示后又回到查询中。现在在 Windows 上缺少该文件时会按当前用户与配置目录缓存成功查询到的额度（最长 60 秒）；如果在插件外切换了钥匙串账号，可手动点一次「刷新额度」立即更新。[#105](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/105)
+
+**升级说明**
+
+- 继续支持 AstrBot `>=4.29.4,<4.31` 和 Python 3.11+。更新后重载插件即可，现有配置、实例和默认权限保持不变；本次没有新增配置项。
+- 如需回退，保留配置和数据目录，重新安装 [v0.15.2](https://github.com/sl251/astrbot_plugin_antigravity_acp/releases/tag/v0.15.2) 并重载插件。
+
+### English
+
+- **Fix Windows keyring quota disappearing right after refresh.** When the official CLI stores credentials in the Windows system keyring and the local `antigravity-oauth-token` file is absent, successful quota refreshes previously cleared the cache immediately, causing the monitor quota card to vanish within a second. Missing token files on Windows now retain successful quota snapshots per user profile for up to 60 seconds; if you switch accounts in the keyring outside the plugin, click Refresh Quota to update immediately. [#105](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/105)
+
+**Upgrading**
+
+- AstrBot `>=4.29.4,<4.31` and Python 3.11+ remain supported. Reload the plugin after updating. Existing settings, instances and default permissions carry over; no new configuration options were added.
+- To roll back, keep your configuration and data directories, reinstall [v0.15.2](https://github.com/sl251/astrbot_plugin_antigravity_acp/releases/tag/v0.15.2) and reload the plugin.
+
 ## 0.15.2（2026-12-13）
 
 ### 中文

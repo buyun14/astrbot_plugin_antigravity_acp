@@ -168,7 +168,7 @@
     "hint": "合法整数范围 4096–8388608；非法数值在加载时恢复为默认值并告警。"
   },
   "builtin_read_file": {
-    "description": "隔离工作区顶层 .txt 只读授权（需工具总闸及已验证 Linux CLI 1.5.17/1.5.18，支持按行读取，可无 MCP 独立启用，重载生效）",
+    "description": "隔离工作区顶层 .txt 只读授权（需工具总闸及已验证 Linux CLI 1.5.17/1.5.18/1.6.0，支持按行读取，可无 MCP 独立启用，重载生效）",
     "type": "string",
     "options": ["deny", "allow_once"],
     "default": "deny"

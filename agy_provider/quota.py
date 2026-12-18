@@ -23,6 +23,8 @@ from .process import (
 LEGACY_QUOTA_MIN_VERSION = (1, 5, 17)
 OFFICIAL_QUOTA_MIN_VERSION = (1, 5, 22)
 CACHE_TTL_SECONDS = 60
+_WINDOWS_KEYRING = "windows-keyring"
+_WINDOWS_PROFILE_VARS = ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "HOME")
 RETRY_COOLDOWN_SECONDS = 60
 MAX_RETRY_COOLDOWN_SECONDS = 300
 MANUAL_RETRY_ERRORS = {"AUTH", "POLICY", "REGION", "NOT_INSTALLED", "PERMISSION", "UNSUPPORTED"}
@@ -236,14 +238,22 @@ async def _usage(binary, env, cwd, method="legacy_slash_usage"):
 def _environment():
     # Metadata changes (including atomic replacement) invalidate even warm data.
     home = Path.home()
+    key = (str(home), os.environ.get("XDG_CONFIG_HOME"), os.environ.get("XDG_DATA_HOME"),
+           os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
+    if os.name == "nt":
+        key += tuple(os.environ.get(name) for name in _WINDOWS_PROFILE_VARS)
     try:
         info = (home / ".gemini/antigravity-cli/antigravity-oauth-token").lstat()
-        stamp = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+        stamp = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_mode)
         observable = stat.S_ISREG(info.st_mode)
+    except FileNotFoundError:
+        # Windows CLI can use the native keyring. Keep its profile distinct
+        # from failed metadata probes, even when the home path is unchanged.
+        observable = os.name == "nt"
+        stamp = _WINDOWS_KEYRING if observable else None
     except OSError:
         stamp, observable = None, False
-    return (str(home), os.environ.get("XDG_CONFIG_HOME"), os.environ.get("XDG_DATA_HOME"),
-            os.environ.get("DBUS_SESSION_BUS_ADDRESS"), stamp), observable
+    return (*key, stamp), observable
 
 
 class QuotaService:
@@ -313,10 +323,21 @@ class QuotaService:
             if bucket["reset_time"] is not None
         )
 
+    def _discard_account_data(self):
+        # Preserve CLI capability and the environment's retry state.
+        self.updated = None
+        self.data.pop("groups", None)
+        self.data.pop("fetched_at", None)
+
     def snapshot(self):
         self._sync()
         env_id = hmac.new(self.secret, repr(self.key).encode(), hashlib.sha256).hexdigest()[:16]
         now = time.monotonic()
+        # External keyring switches have no file stamp. Never serve these
+        # account fields past the TTL, even during a long retry cooldown.
+        if (self.key[-1] == _WINDOWS_KEYRING and self.updated is not None
+                and now - self.updated >= CACHE_TTL_SECONDS):
+            self._discard_account_data()
         capability = self.data.get("capability", "unknown")
         method = self.data.get("query_method", "unknown")
         retry_mode = "none"
@@ -492,10 +513,7 @@ class QuotaService:
             self.data.update(groups=groups, fetched_at=datetime.now(timezone.utc).isoformat())
         result = self.snapshot()
         if not observable:
-            # Discard account data while preserving the environment's retry state.
-            self.updated = None
-            self.data.pop("groups", None)
-            self.data.pop("fetched_at", None)
+            self._discard_account_data()
         return result, self.generation
 
     async def close(self):

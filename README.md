@@ -68,7 +68,7 @@ Google 允许通过受支持的 ACP 接口接入第三方应用，账号仍可�
 
 - **官方 CLI 接入**：原生 stdio 直连 `agy acp`，支持思考强度调节（`default` / `low` / `medium` / `high` / `xhigh`，可用档位由模型决定）、用户直接发送图片的识别（Vision）与 MCP 工具调用；纯聊天走官方默认 Agent，保持常规额度倍率。 MCP 工具返回的图片走另一条链路，见下方[工具返图限制](#mcp-image-output)。
 - **WebUI 管理面板**：对齐 AstrBot 4.x 设计风格、部署无需 Node.js；内置实时监控（会话池、复用率、缓存占比、Token 构成与耗时分布）、单会话脱敏诊断与受控重建（0 消耗且不删聊天历史）、官方额度窗口（支持 CLI ≥ 1.5.22 自动刷新及 60/120/300 秒间隔调整）、30/90/365 天本地用量热力图、模型原位编辑与一键复制脱敏诊断报告。
-- **工具权限与会话隔离**：内置工具默认全部拒绝，外部工具经 MCP 交由 AstrBot 宿主审批；开启总闸后仅在 Linux CLI `1.5.17` / `1.5.18` 支持按需单次授权读取隔离工作区顶层 `.txt`（或独立开启实验性 `search_web`），普通会话禁用终端、写文件与浏览器。管理员例外见下方配置。
+- **工具权限与会话隔离**：内置工具默认全部拒绝，外部工具经 MCP 交由 AstrBot 宿主审批；开启总闸后仅在 Linux CLI `1.5.17` / `1.5.18` / `1.6.0` 支持按需单次授权读取隔离工作区顶层 `.txt`（或独立开启实验性 `search_web`），普通会话禁用终端、写文件与浏览器。管理员例外见下方配置。
 - **稳定性与宿主兼容**：支持 `AstrBot >=4.29.4, <4.31`（含 4.30.0 生产实机验收），具备 429 熔断与候选归因、交付正文/工具后防重放拦截、超时迟到工具结果无工具收尾、上下文防误压缩与斜杠命令防劫持。
 
 ---
@@ -97,7 +97,7 @@ git clone --branch main https://github.com/sl251/astrbot_plugin_antigravity_acp.
 
 安装完成后重载或重启插件。
 
-**升级到 [v0.15.0](CHANGELOG.md#01502026-12-12)** 可沿用现有配置。重载后发送 `/agy status` 核对版本。想了解长对话为何重建，可在「运行监控」展开调用明细。需要核对某个模型的工具设置时，打开「工具权限 → 实例能力预览」。
+**升级到 [v0.15.4](CHANGELOG.md#01542026-12-17)** 可沿用现有配置。重载后发送 `/agy status` 核对版本。想了解长对话为何重建，可在「运行监控」展开调用明细。需要核对某个模型的工具设置时，打开「工具权限 → 实例能力预览」。
 
 ### 3. 在 WebUI 完成登录与选模
 
@@ -154,7 +154,7 @@ git clone --branch main https://github.com/sl251/astrbot_plugin_antigravity_acp.
 | `/agy cost` | 近 24 小时缓存复用、Token 与会话池摘要（跨重载保留） |
 | `/agy quota [refresh]` | 查询官方 CLI 账号额度（加 `refresh` 跳过 60s 缓存与冷却） |
 | `/agy usage [30\|90\|365]` | 本地每日用量统计与最近 28 天文本热力图 |
-| `/agy help` | 列出全部可用指令 |
+| `/agy`, `/agy help` | 列出全部可用指令 |
 
 ---
 
@@ -172,6 +172,10 @@ git clone --branch main https://github.com/sl251/astrbot_plugin_antigravity_acp.
 - **触发 429 限流怎么排查？**<br />
   插件已自动过滤 AstrBot 4.29.4 / 4.30 已知失实本地能力声明，并对 Safe Mode 第 4 条规则做等义改写以消除已知伪 429。若开启「使用电脑能力 → 本机环境」后仍频繁 429，可暂切回「不允许任何环境」作临时对照排查（非通用修复）。
 
+- **遇到 `REGION` 或账号验证提示**：`REGION` 停止本轮自动重试；未交付内容时宿主仍可能切换模型。账号级限制不会触发备用重放。各错误的短暂冷却与诊断口径见[账号风险与诊断](docs/security-hygiene.md#账号风险限流与申诉诊断)。
+- **Windows 钥匙串登录后，切换账号仍显示旧额度**：成功快照按当前用户和配置目录缓存，最多保留 60 秒。若在插件外切换账号，手动刷新额度。[#105](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/105)
+- **AstrBot 4.30.x 某个插件注入临时图文后每轮重建**：v0.15.4 会核对并恢复 `extra_user_content_parts` 临时标记；真实改写或无法可靠匹配时仍可能重建。见[会话复用排障](docs/troubleshooting.md#会话复用与历史重写)。
+
 <details>
 <summary><strong>展开更多具体报错排障（图片目录 / 工具超时 / 历史重写 / 工具看图 / 斜杠劫持 / QQ 私聊指令）</strong></summary>
 
@@ -180,7 +184,7 @@ git clone --branch main https://github.com/sl251/astrbot_plugin_antigravity_acp.
 - **复用率偏低** 时，在「运行监控」查看常见重建原因和处理建议。展开调用明细可分别查看当前输入、历史回放和临时上下文的字节数。
 - **工具耗时久后报 `TOOL_STALE` / `TOOL_TIMEOUT`**：确认版本 ≥ `v0.8.6`。满足同运行与历史前缀校验的迟到结果将重建一次无工具总结，禁止重复执行工具。详见[宿主工具执行超时后的回填](docs/troubleshooting.md#宿主工具执行超时后的回填)。
 - **同一会话连续出现 `history_rewrite`**：确认版本 ≥ `v0.8.2` 并检查续聊轮是否 `reused=true`；真实历史编辑仍会触发重建。详见[会话复用与历史重写](docs/troubleshooting.md#会话复用与历史重写)。
-- <a id="mcp-image-output"></a>**工具回看图片报 `TOOL_HISTORY`，或模型看不到 MCP 工具返回的图片**：从 `v0.9.0` 起，插件支持 `assistant / tool / user(图片)` 续轮校验及 MCP 图片回传。CLI 可能将工具返图保存为本地文件。这些文件仍受原生读取权限限制，模型可能无法看到图片。用户直接发图走独立链路。[#78](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/78)
+- <a id="mcp-image-output"></a>**工具回看图片报 `TOOL_HISTORY`，或模型看不到 MCP 工具返回的图片**：从 `v0.9.0` 起，插件支持 `assistant / tool / user(图片)` 续轮校验及 MCP 图片回传。CLI 可能将工具返图保存为本地文件。这些文件仍受原生读取权限限制，模型可能无法看到图片。用户直接发图走独立链路。v0.15.1 起兼容 AstrBot 4.30 的合法拼图或缩放预览标签，图片和原工具结果仍须匹配。[#103](https://github.com/sl251/astrbot_plugin_antigravity_acp/pull/103) · [#78](https://github.com/sl251/astrbot_plugin_antigravity_acp/issues/78)
 - **回复被 `/learn`、`/plan` 等指令块劫持或死循环**：升级至 `v0.9.3+`，已对历史 JSON 包装体转义 `/` 并隔离纯文本命中的注册命令（已知边界见 [`CHANGELOG 0.9.3`](CHANGELOG.md#0932026-11-30)）。
 - **QQ 私聊发送 `/agy cost` 被当成普通聊天**：请在该会话实际使用的 AstrBot 配置「可用插件」中勾选 `astrbot_plugin_antigravity_acp` 并保存后再试。
 

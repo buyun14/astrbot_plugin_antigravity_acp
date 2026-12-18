@@ -487,6 +487,49 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("quota-refresh"))["data"], {"groups": []})
         self.service.quota.refresh.assert_awaited_once_with(force=True)
 
+    async def test_windows_keyring_quota_survives_both_reads_until_official_login(self):
+        from agy_provider.monitoring import Monitoring
+
+        monitor = Monitoring(self.context, self.service.quota)
+        self.addAsyncCleanup(monitor.close)
+        home = Path(self.temp.name)
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        self.enterContext(patch("agy_provider.quota.os", types.SimpleNamespace(name="nt", environ={})))
+        self.enterContext(patch("agy_provider.quota.configured_binary_identity", return_value=("agy.exe",)))
+        self.enterContext(patch("agy_provider.quota.resolve_binary", return_value="agy.exe"))
+        self.enterContext(patch("agy_provider.quota.capture", return_value="1.5.32"))
+        groups = [{"name": name, "buckets": []} for name in ("A", "B")]
+        query = self.enterContext(patch("agy_provider.quota._usage", return_value=groups))
+        posted = (await self.call("quota-refresh"))["data"]
+        self.assertEqual(posted["groups"], groups)
+        self.assertTrue(posted["fetched_at"])
+        self.assertEqual((await monitor.handle("quota"))["data"], posted)
+        diagnostic = (await self.call("status"))["data"]["quota_diagnostic"]
+        self.assertEqual(diagnostic["groups_count"], 2)
+        self.assertEqual(diagnostic["fetched_at"], posted["fetched_at"])
+
+        info = LaunchInfo("agy.exe", "1.5.32", False, supports_login=True)
+        proc = types.SimpleNamespace(stdout=asyncio.StreamReader(), stderr=asyncio.StreamReader(),
+                                     wait=AsyncMock(return_value=0))
+        proc.stdout.feed_eof()
+        proc.stderr.feed_eof()
+        with (
+            patch("agy_provider.login.discover", return_value=info),
+            patch("agy_provider.login.spawn", return_value=proc),
+            patch("agy_provider.login.stop_process"),
+            patch.object(self.service.login, "verify", return_value={"status": "passed"}),
+        ):
+            started = (await self.call("login"))["data"]["quota_diagnostic"]
+            self.assertIsNone(started["fetched_at"])
+            self.assertGreater(started["env_revision"], posted["env_revision"])
+            await self.service.login.task
+        self.assertEqual(self.service.login.state, "complete")
+        finished = (await monitor.handle("quota"))["data"]
+        self.assertGreater(finished["env_revision"], started["env_revision"])
+        self.assertEqual(finished["groups"], [])
+        self.assertIsNone(finished["fetched_at"])
+        query.assert_awaited_once()
+
     async def test_registered_on_demand_quota_route_requires_strict_booleans(self):
         self.service.register()
         route, handler, methods, _ = next(

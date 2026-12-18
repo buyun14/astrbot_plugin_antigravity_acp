@@ -10,7 +10,7 @@ from pathlib import Path
 from .errors import AgyError
 from .process import cli_version
 
-VERIFIED_READ_VERSIONS = frozenset({"1.5.17", "1.5.18"})
+VERIFIED_READ_VERSIONS = frozenset({"1.5.17", "1.5.18", "1.6.0"})
 SEARCH_ABORTED_NOTICE = "检测到 CLI 联网搜索，已中止本轮；该搜索请求可能已经发出。"
 NON_SEARCH_ABORTED_NOTICE = "检测到 CLI 尝试调用未授权的内置工具，已中止本轮。"
 

@@ -79,7 +79,7 @@
     },
     "builtin_read_file": {
       "description": "Read-only access to top-level .txt files in the isolated workspace",
-      "hint": "Requires the global tool switch and a verified Linux CLI (1.5.17 or 1.5.18). Supports reading by line and can run without MCP. Reload to apply."
+      "hint": "Requires the global tool switch and a verified Linux CLI (1.5.17, 1.5.18, or 1.6.0). Supports reading by line and can run without MCP. Reload to apply."
     },
     "builtin_search_web": {
       "description": "CLI web search (experimental)",

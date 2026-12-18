@@ -67,6 +67,12 @@ def extract_tool_cached_image_paths(content: object) -> tuple[str, ...]:
     )
 
 
+def is_temporary(part) -> bool:
+    if isinstance(part, dict):
+        return part.get("_no_save") is True
+    return getattr(part, "_no_save", False) is True
+
+
 def is_tool_image_user_message(
     user_msg: object,
     tool_msg: object,
@@ -98,9 +104,9 @@ def is_tool_image_user_message(
             not isinstance(label, dict)
             or label.get("type") != "text"
             or not _matches_tool_image_label(label.get("text"), tool_name, path)
-            or label.get("_no_save") is True
-            or getattr(raw_label, "_no_save", False) is True
+            or is_temporary(raw_label) or is_temporary(label)
             or not isinstance(image, dict)
+            or is_temporary(raw_image) or is_temporary(image)
         ):
             return None
         if stage == "raw":
@@ -411,6 +417,15 @@ class ConversationInput:
         )
 
 
+def _user_content(prompt, parts, *, images):
+    content = normalized_content(parts, images=images)
+    if prompt is None:
+        return content
+    if isinstance(content, list):
+        return ([{"type": "text", "text": prompt}] if prompt else []) + content
+    return prompt + ("\n" + content if content else "")
+
+
 def normalize(
     contexts: list[dict] | None,
     prompt: str | None,
@@ -454,19 +469,11 @@ def normalize(
             if role == "tool":
                 message["tool_call_id"] = raw.get("tool_call_id")
             messages.append(message)
-    if prompt is not None:
-        if not isinstance(prompt, str):
-            raise AgyError("INPUT", "prompt 必须为字符串。")
-        content = normalized_content(extra_parts, images=images) if extra_parts else ""
-        if isinstance(content, list):
-            content = ([{"type": "text", "text": prompt}] if prompt else []) + content
-        else:
-            content = prompt + ("\n" + content if content else "")
+    if prompt is not None and not isinstance(prompt, str):
+        raise AgyError("INPUT", "prompt 必须为字符串。")
+    if prompt is not None or (not messages and extra_parts):
+        content = _user_content(prompt, extra_parts, images=images)
         messages.append({"role": "user", "content": content})
-    elif not messages and extra_parts:
-        messages.append(
-            {"role": "user", "content": normalized_content(extra_parts, images=images)}
-        )
     # contexts-only inputs already include extra parts (media preparation merges
     # explicit attachments into that user message using content identity).
     validate_history(messages)
@@ -489,20 +496,13 @@ def normalize(
         raise AgyError("INPUT_LIMIT", "系统提示超过插件字节预算，请缩短人格/系统提示。")
     ctx = prepare_context(system, trusted_parts=trusted_parts, mode=reuse_mode)
     persisted_user = None
-    if prompt is None and not continuation and contexts:
-        parts = contexts[-1].get("content")
-        if contexts[-1].get("role") == "user" and isinstance(parts, list):
-            kept = [
-                p for p in parts
-                if not (
-                    isinstance(p, dict)
-                    and p.get("type") == "text"
-                    and p.get("_no_save") is True
-                )
-            ]
-            if len(kept) != len(parts):
-                saved = {"role": "user", "content": normalized_content(kept, images=images)}
-                persisted_user = (len(messages) - 1, digest(_history_entry(saved)))
+    parts = extra_parts
+    if prompt is None and contexts:
+        parts = contexts[-1].get("content") if contexts[-1].get("role") == "user" else None
+    if not continuation and isinstance(parts, list) and any(is_temporary(p) for p in parts):
+        kept = [part for part in parts if not is_temporary(part)]
+        saved = {"role": "user", "content": _user_content(prompt, kept, images=images)}
+        persisted_user = (len(messages) - 1, digest(_history_entry(saved)))
     return ConversationInput(
         ctx.stable_system,
         messages,

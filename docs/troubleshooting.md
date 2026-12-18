@@ -19,6 +19,7 @@
 | `RATE_LIMIT` / `QUOTA`、重试告警出现在正文、#14/#19 | [notices.py](../agy_provider/notices.py)、[errors.py](../agy_provider/errors.py)、[failure_guard.py](../agy_provider/failure_guard.py)、[system_prompt.py](../agy_provider/system_prompt.py) | [告警](../tests/test_notices.py)、[候选](../tests/test_content_429.py)、[宿主能力声明](../tests/test_system_prompt.py)、[Safe Mode](../tests/test_safe_mode_rule.py)、[冷却](../tests/test_failure_guard.py) | [429](#rate_limit--quota-与-14) |
 | `EMPTY` / `TOOL_PERMISSION`、合法 MCP 被取消 | [transport.py](../agy_provider/transport.py) `_permission_option`、[tools.py](../agy_provider/tools.py) `ToolBroker.authorize_permission`、[tool_turn.py](../agy_provider/tool_turn.py) | [一次性权限](../tests/test_mcp_permissions.py)、[拒绝归因](../tests/test_permission_attribution.py)、[工具链](../tests/test_tool_pipeline.py) | [权限及空回复](#empty权限拒绝与-12) |
 | `TOOL_ARGUMENTS` / `TOOL_SCHEMA`，工具被跳过或参数被拒 | [tool_schema.py](../agy_provider/tool_schema.py)、[tool_snapshot.py](../agy_provider/tool_snapshot.py) `ToolSnapshot`、[tools.py](../agy_provider/tools.py) `ToolBroker.dispatch`、[schema_regex.py](../agy_provider/schema_regex.py)、[schema_formats.py](../agy_provider/schema_formats.py) | [schema](../tests/test_tool_schemas.py)、[#77](../tests/test_issue77_schema_compat.py) | [原始契约](#tool_arguments-与-13) |
+| private_companion 日历返回 `growth_source_unavailable`（#110） | [host_turn.py](../agy_provider/host_turn.py)、[tool_turn.py](../agy_provider/tool_turn.py) | [本轮材料与工具回填](../tests/test_tool_pipeline.py) | [本轮证据句柄](#turn-evidence) |
 | `TOOLS_DISABLED` / `TOOL_CHOICE`、原生读取不可用或实验搜索被中止 | [builtin_tools.py](../agy_provider/builtin_tools.py)、[host_turn.py](../agy_provider/host_turn.py) `resolve_tools_mode` / `format_builtin_denied_notice`、[provider.py](../agy_provider/provider.py)、[sessions.py](../agy_provider/sessions.py) | [策略](../tests/test_issue38_permissions.py)、[只读/无 MCP](../tests/test_issue41_readonly_builtins.py)、[DOM](../tests/setup.test.mjs) | [工具检查](#工具图片与监控) |
 | `TOOL_TIMEOUT` / `TOOL_STALE`，长工具返回后无关回复或尝试 fallback | [tools.py](../agy_provider/tools.py)、[turn_runner.py](../agy_provider/turn_runner.py) `TimedOutTool` / `validate_recovery_gate` / `settle_turn_exit`、[tool_turn.py](../agy_provider/tool_turn.py) `chat_events` | [迟到结果/收尾](../tests/test_tool_pipeline.py)、[防重放](../tests/test_host_replay.py) | [超时回填](#宿主工具执行超时后的回填) |
 | `TOOL_CONTEXT` / `TOOL_HISTORY`、工具图片续轮、步数用尽或交接后发生重放 | [host_compat.py](../agy_provider/host_compat.py) `max_steps_notice`、[host_turn.py](../agy_provider/host_turn.py) `prepare_host_turn`、[provider.py](../agy_provider/provider.py)、[messages.py](../agy_provider/messages.py) `tool_continuation_tail`、[tool_turn.py](../agy_provider/tool_turn.py) | [图片回填与收尾](../tests/test_tool_pipeline.py)、[runner fallback](../tests/test_host_replay.py)、[副作用](../tests/test_b06_side_effects.py) | [工具图片](#工具图片与监控)、[步数收尾](#步数耗尽后的收尾) |
@@ -74,6 +75,15 @@ python -m agy_provider.probe --command /absolute/path/to/agy --timeout 60
 
 若看到本地告警 `AGY 工具桥跳过 N 个不兼容工具 schema：...`，日志会安全列出受控截断后的工具名、错误码及结构路径原因（如 `unsupported_keyword=$ref @ properties.x`、`invalid_pattern`、`unsafe_pattern`），不会记录参数默认值、枚举或描述原文；公开脱敏诊断报告仅保留 `TOOL_SCHEMA` 计数与错误码。若报 `TOOL_SCHEMA 工具集超过预算`，按报错中的脱敏计数与字节数核对可注册的活跃工具是否超过 256 个，或其 UTF-8 序列化声明是否超过 2 MiB。AstrBot 4.30 下 ACP 候选会请求完整 `full` 工具集，装有大量 MCP 工具时更易触顶，可精简未用工具或 MCP 服务。注册预算与工具调用次数、参数和结果预算各自生效。CLI 与模型对大工具集的实际承载仍须以实机为准。
 
+<a id="turn-evidence"></a>
+## private_companion 日历缺少本轮证据句柄（#110）
+
+先区分两条路径。private_companion 7.5.12 的 [模型消息组装](https://github.com/menglimi/astrbot_plugin_private_companion/blob/a6f2ae02eb60a29b8049fc168e30220e05f543e2/companion_v2/adapters/astrbot/model_wire.py#L262-L273) 可把 `growth_evidence_handles` 放进当前用户 JSON 的 `materials`。AstrBot [原生工具路径](https://github.com/menglimi/astrbot_plugin_private_companion/blob/a6f2ae02eb60a29b8049fc168e30220e05f543e2/astrbot_host/core_reply_tools.py#L1049-L1063) 则由 `companion_v2_turn_evidence`（`turn.evidence`）返回本轮 `evidence_handles`，供 `companion_v2_calendar_command` 引用。只在首条 prompt 中搜索句柄无法判定它是否丢失。
+
+1. 核对当前工具清单是否包含取证工具。若已提供但模型跳过取证，可在 [`eager_mcp_tools`](api.md#工具策略) 中加入 `companion_v2_turn_evidence`，重载插件并新建会话做对照。提前加载只影响声明，不能保证模型调用。
+2. 按顺序核对取证调用、宿主审批、结果回填和日历调用。正常回填经原 MCP 调用返回，无需另发 prompt。只记录各阶段是否发生、是否成功和句柄是否匹配，不记录实际值、参数或正文。
+3. 缺少有效句柄时停止写入，不猜测、跨轮复用或自动重试。用合成材料运行 `python -m unittest tests.test_tool_pipeline -k issue110 -v` 可分别检查用户输入和无参数工具回填。
+
 ## 启动、登录与模型设置
 
 - 核对同用户原生 CLI 入口、退出码、挂载、文件元数据和隔离目录。已有不安全认证文件须修复元数据。保留数据根、CLI HOME 与登录态。通过 WebUI 或官方 `agy acp --login`，不支持时按 CLI 提示交互登录。WebUI 只收 1–4096 字符的单行授权码，属于当前登录发起者；完整回调 URL 不能提交。登录后重做 ACP 目录检查。
@@ -84,7 +94,7 @@ python -m agy_provider.probe --command /absolute/path/to/agy --timeout 60
 
 「运行监控」会给出近 24 小时最多 100 轮样本中重复出现的主要重建原因。先查看对应调用的当前输入、历史回放和临时上下文字节数。命令转义、图片标注和临时块也消耗 `history_bytes`。遇到 `INPUT_LIMIT` 时优先缩短当前输入或临时块。模型列表刷新报 `BUSY` 时，等待空位后重试即可，已有聊天无需重建。
 
-同会话、同模型/档位、人格和工具连续发送两条短文本，核对 `reused`、`history_relation`、`primary_reason`。反复 `history_rewrite` 时检查真实历史编辑、摘要替换和 `_no_save` 临时文本匹配；`no_identity` 先查宿主会话身份。上游缓存率和 ACP 复用率各有独立口径。见[复用机制](architecture.md#会话历史与防重放)。
+同会话、同模型/档位、人格和工具连续发送两条短文本，核对 `reused`、`history_relation`、`primary_reason`。反复 `history_rewrite` 时检查真实历史编辑、摘要替换和 `_no_save` 临时内容匹配。v0.15.4 对 AstrBot 4.30.x 的 `extra_user_content_parts` 文本与图片恢复临时标记，无法可靠匹配时仍按历史变化处理；`no_identity` 先查宿主会话身份。上游缓存率和 ACP 复用率各有独立口径。见[复用机制](architecture.md#会话历史与防重放)。
 
 <a id="tool_context-after-tool"></a>
 ## 工具成功后报 TOOL_CONTEXT
@@ -112,6 +122,7 @@ python -m agy_provider.probe --command /absolute/path/to/agy --timeout 60
 ### 额度与统计
 
 - 额度先查 `fetched_at`、`stale`、`query_method`、`retry_mode`、`error.code` 及当前登录环境。登录中等待结束；暂态失败遵循 `60s -> 120s -> 240s -> 300s` 冷却或手动刷新；认证错误与旧版不支持自动刷新的 CLI 均不会自动重试，请按提示完成登录或升级 CLI 至 1.5.22+。重置倒计时仅在首次越过重置点后自动触发一次复核，不会因旧重置时间循环查询。见[额度接口](api.md#官方-cli-额度)。
+- Windows 使用官方钥匙串且没有凭据文件时，成功快照仍按当前用户和配置目录保留，最长 60 秒。在插件外切换钥匙串账号后，手动刷新，不要把上一份快照当成新账号额度。
 - 额度比例可见而缺少重置时间时，检查快照是否为 `reset_time: null`。这是 CLI 省略该字段时的有效结果。若返回 `QUOTA_FORMAT`，用脱敏的合成样本核对插件版本、必填字段和时间戳格式。[额度接口](api.md#官方-cli-额度)
 - 查询失败先看插件日志中的 `AGY quota stage=... method=...` 行：`resolve`/`version` 表示 CLI 定位或版本探测，`usage` 表示官方 `agy usage --json`（≥ 1.5.22）或兼容 `-p "/usage"`（1.5.17～1.5.21）调用，`method=usage_subcommand` 失败不会回退到旧版 `/usage`；`cleanup` 告警只说明临时目录未删净，不影响已解析结果。普通 `/agy quota` 与自动刷新复用 60 秒成功缓存并受失败冷却约束；要绕过缓存和冷却立即重查，用管理员命令 `/agy quota refresh`（并发刷新仍合并）。
 - 「仅内存统计」核对实例身份标记、数据目录和 SQLite 文件/旁路文件的权限、类型及锁。纠正故障后重载再检查，保留统计文件。每日库故障单独呈现。活跃会话池和上下文应从新运行时建立。见[保留上限与降级](architecture.md#监控明细存储)。

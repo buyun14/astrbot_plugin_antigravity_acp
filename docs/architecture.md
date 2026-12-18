@@ -23,7 +23,7 @@ flowchart LR
 - [sessions.py](../agy_provider/sessions.py) 管理会话池、租约、CLI 启动、模型目录和回收。宿主入口按 Provider、宿主会话和 conversation 确定身份。工具轮交接后，入口按所有者令牌释放，并以事件唤醒等待者。活跃工具轮等待回填时，同会话新请求按 `queue_timeout` 等待。
 - 普通 `session/new` 握手可更新模型目录。缓存有效期 300 秒，校验 CLI 身份和失效代次。并发查询共享一次探测，最后一名等待者离开后取消未完成的探测。探测只能使用空位，池满时可返回 `BUSY`。探测占用最后一个并发名额时，聊天优先，查询可收到 `BUSY`。新聊天在探测清理期间等待释放空位，遵守既有的排队上限和超时。聊天握手刷新目录后会直接唤醒等待中的查询。
 - [turn_runner.py](../agy_provider/turn_runner.py) 用 `TurnExecutionState` 集中保存单轮执行状态，分阶段完成恢复校验（`validate_recovery_gate`）、EMPTY 去重（`check_empty_dedupe`）、提示词准备（`prepare_turn_prompt`）、终态提交（`finalize_turn_done`）和退出结算（`settle_turn_exit`）。`Runtime.stream()` 同步构造延迟 `TurnHooks` 工厂并直接返回 `run_stream_turn()` 原生异步生成器，保留 `athrow()`/`aclose()` 等价语义，并在关闭事件源与结算退出后释放租约。会话复用策略仍由 [session_policy.py](../agy_provider/session_policy.py) 提供：`compare_history()` 用 `host_expected` 核验宿主历史，`sent_window` 单独记录实际发送窗口。相同尾部不足以证明可复用。
-- [messages.py](../agy_provider/messages.py) 将当前输入与有界历史分开。确认的 `_no_save` 临时文本照常发送，只从预期回放排除。宿主序列化丢标记时，仅在原始附加内容全为文本且位置、顺序和内容吻合时恢复。默认 `strict`，`structured` 只接受验证过的 `agy_context_parts`。模型、档位、稳定 system、工具指纹或历史变化均可能重建。历史图片统一以规范哈希参与会话复用。
+- [messages.py](../agy_provider/messages.py) 将当前输入与有界历史分开。确认的 `_no_save` 临时文本和图片照常发送，只从预期回放排除。宿主序列化丢标记时，按原消息位置或原始附加块顺序精确核对内容，回放结果有歧义时保留原块。默认 `strict`，`structured` 只接受验证过的 `agy_context_parts`。模型、档位、稳定 system、工具指纹或历史变化均可能重建。历史图片统一以规范哈希参与会话复用。
 - `plan_prompt()` 按最终文本块的 UTF-8 字节预留必需内容，计入斜杠命令转义、结构化临时块及分隔符。新 CLI 宣告动态命令后按需重新规划，发送前复核总量。超限时按整轮裁掉最早历史，必需内容超限则报 `INPUT_LIMIT`。
 - [media.py](../agy_provider/media.py) 对有稳定身份的普通请求复用本会话已校验的图片指纹，本地图片还需匹配文件元数据。任一待延迟来源未命中时按原顺序完整校验。延迟引用仅在该请求中保存，重建时只加载保留下来且标注能放入预算的图片，并复核内容哈希。重建时，`keep_recent_image_turns`（默认 2，范围 0–8）限定最近的历史用户消息，包含纯文本消息，不计入宿主工具图片附注。可读取的本地或内嵌图片经完整校验后进入独立的历史图片数量、字节和总超时预算。历史 URL 只检查语法，其他未能加载的图片以哈希占位。重放先保留预算内最近的完整文本轮次，再用剩余预算附加图片及标注。当前用户轮图片及工具续轮附图仍须通过完整媒体校验。
 - [context_usage.py](../agy_provider/context_usage.py) 用同一窗口的有效 `used/size` 判断疑似压缩，配置阈值命中后在本轮及工具回填完成后退休。上下文占用与计费 usage 各有独立来源。
@@ -33,7 +33,7 @@ flowchart LR
 
 普通 MCP 续轮通过 `ToolTurn.accept()` 审计调用和结果，然后继续同一个 ACP prompt。隔离的两条无工具路径由 `chat_events()` 分派。
 
-AstrBot 可在一条 `role=tool` 结果后附一条图片 `role=user` 消息。标注须匹配本次工具名及文本结果中同序的缓存路径，每张图片须为 data URL。[messages.py](../agy_provider/messages.py) 对 4.30.0 的 `image_url.tool_result_index` 接受整数 `0`，兼容缺省或 `null`。完整交换计入会话基线，跨轮图片以哈希对齐。CLI 声明图片能力时，MCP 结果附带标注与已验证的 PNG/JPEG，否则仅附标注。文本和标注计入 `tool_result_bytes`，图片使用媒体预算，桥响应上限为 15 MiB。
+AstrBot 可在一条 `role=tool` 结果后附一条图片 `role=user` 消息。标注须匹配本次工具名及文本结果中同序的缓存路径，每张图片须为 data URL。兼容 AstrBot 的原图标签，以及符合宿主格式的 3×3 拼图、带尺寸和坐标换算的缩放预览后缀；任意附言或不匹配的工具名和路径仍会被拒绝。[messages.py](../agy_provider/messages.py) 对 4.30.0 的 `image_url.tool_result_index` 接受整数 `0`，兼容缺省或 `null`。完整交换计入会话基线，跨轮图片以哈希对齐。CLI 声明图片能力时，MCP 结果附带标注与已验证的 PNG/JPEG，否则仅附标注。文本和标注计入 `tool_result_bytes`，图片使用媒体预算，桥响应上限为 15 MiB。
 
 | 触发 | 执行与边界 |
 | --- | --- |

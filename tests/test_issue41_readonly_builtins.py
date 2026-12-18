@@ -64,8 +64,10 @@ class BuiltinRegistryAndVersionTests(unittest.TestCase):
         with patch.object(builtin_tools.sys, "platform", "linux"):
             self.assertTrue(supports_read("1.5.17"))
             self.assertTrue(supports_read("agy 1.5.18"))
+            self.assertTrue(supports_read("agy 1.6.0"))
             self.assertFalse(supports_read("1.5.16"))
             self.assertFalse(supports_read("1.5.19"))
+            self.assertFalse(supports_read("1.6.1"))
             self.assertFalse(supports_read("unknown"))
         for plat in ("win32", "darwin"):
             with self.subTest(platform=plat), patch.object(builtin_tools.sys, "platform", plat):
