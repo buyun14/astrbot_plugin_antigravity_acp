@@ -19,7 +19,7 @@ from tests import astrbot_stub  # noqa: F401
 from tests.test_b07_b08_regressions import _png_data_url
 from tests.test_host_replay import Response, runner_type
 from tests.test_media import _baseline_jpeg
-from tests.test_tools_mode import _load_provider_module
+from tests.test_tools_mode import _load_provider_module, _tool
 from tests.fixture_env import fake_cli_controls
 
 from agy_provider import sessions
@@ -51,7 +51,8 @@ class ToolPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("agy_provider.sessions.launch_args", return_value=[sys.executable, str(Path(__file__).with_name("fake_tool_cli.py"))]))
 
     async def prepare_tool_runner(
-        self, *, builtins=False, execution_timeout=2, initial_user=None, native_step_budget=False, step=None, finish_run=None, **settings,
+        self, *, builtins=False, execution_timeout=2, initial_user=None, native_step_budget=False,
+        step=None, finish_run=None, lazy_no_args=None, **settings,
     ):
         class RunnerResponse(Response):
             is_chunk = False
@@ -80,7 +81,8 @@ class ToolPipelineTests(unittest.IsolatedAsyncioTestCase):
             tools_active = "No tools are available in this session." not in agents_text
             launch.tools_modes.append(tools_active)
             if tools_active:
-                return [sys.executable, str(fixtures / "fake_tool_cli.py")]
+                args = ["--lazy-no-args", lazy_no_args] if lazy_no_args else []
+                return [sys.executable, str(fixtures / "fake_tool_cli.py"), *args]
             return [sys.executable, str(fixtures / "fake_cli.py"), "echo"]
 
         launch.tools_modes = []
@@ -136,6 +138,77 @@ class ToolPipelineTests(unittest.IsolatedAsyncioTestCase):
         if not native_step_budget:
             runner.MAX_STEPS_REACHED_PROMPT = "Step budget exhausted. Summarize the results."
         return runner, provider, fallback, launches, self.log
+
+    async def test_issue110_user_materials_and_temporary_parts_reach_cli_once(self):
+        handle = "native-input:core-input-" + "a" * 32
+        document = json.dumps({
+            "materials": [{
+                "owner": "role.growth.tools", "purpose": "growth_evidence_handles",
+                "text": json.dumps([{"handle": handle, "purpose": "current_source"}]),
+            }],
+            "deferred": [], "unavailable": [],
+        })
+        runner, provider, fallback, launches, log = await self.prepare_tool_runner(initial_user=document)
+        runner.req.func_tool = None
+        messages = runner.run_context.messages
+        messages.insert(0, {"role": "system", "content": "synthetic persona"})
+        first = (await self.run_step(runner))[-1]
+
+        # 4.30.5 assembles extras into the user message and also passes the
+        # originals. Only the originals retain PrivateAttr after model_dump().
+        hint = {"type": "text", "text": "temporary observation"}
+        next_handle = "native-input:core-input-" + "b" * 32
+        material = {"type": "text", "text": document.replace(handle, next_handle)}
+        runner.req.extra_user_content_parts = [
+            SimpleNamespace(_no_save=True, model_dump=lambda: hint),
+            {**material, "_no_save": True},
+        ]
+        question = {"type": "text", "text": "next question"}
+        messages.extend([
+            {"role": "assistant", "content": first.completion_text},
+            {"role": "user", "content": [question, hint, material]},
+        ])
+        second = (await self.run_step(runner))[-1]
+        runner.req.extra_user_content_parts = []
+        messages[-1] = {"role": "user", "content": [question]}
+        messages.extend([
+            {"role": "assistant", "content": second.completion_text},
+            {"role": "user", "content": "follow-up"},
+        ])
+        await self.run_step(runner)
+
+        self.assertEqual([p["texts"] for p in self.prompts(log)], [
+            [document], [question["text"] + hint["text"] + material["text"]], ["follow-up"],
+        ])
+        self.assertEqual(provider.runtime.telemetry.history[-1]["history_relation"], "exact")
+        self.assertEqual((launches.call_count, fallback.calls), (1, 0))
+
+    async def test_issue110_native_turn_evidence_returns_via_pending_mcp_call(self):
+        # The native AstrBot path obtains handles from a no-argument tool.
+        name = "companion_v2_turn_evidence"
+        runner, provider, fallback, launches, _ = await self.prepare_tool_runner(
+            initial_user="synthetic request", lazy_no_args=name,
+        )
+        runner.req.func_tool.tools = [_tool(name)]
+        instruction = "Use turn.evidence first."
+        runner.run_context.messages.insert(0, {"role": "system", "content": instruction})
+        call = (await self.run_step(runner))[-1]
+        self.assertEqual(call.tools_call_name, [name])
+        self.assertEqual(call.tools_call_args, [{}])
+        session = next(iter(provider.runtime.sessions.values()))
+        workspace = (session.home / "workspace" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn(instruction, workspace)
+
+        result = json.dumps({
+            "state": "succeeded", "effect": "none",
+            "evidence_handles": ["native-input:core-input-" + "c" * 32],
+        })
+        runner.run_context.messages.extend(self.exchange(call.tools_call_ids[0], {}, result, name=name))
+        final = (await self.run_step(runner))[-1]
+        # The fake peer echoes only the text received from the real stdio relay.
+        self.assertEqual(final.completion_text, result)
+        self.assertEqual((launches.call_count, fallback.calls), (1, 0))
+        self.assertFalse(provider.runtime.turns)
 
     async def test_direct_step_preserves_handoff_until_next_step(self):
         async def step(runner):
@@ -317,10 +390,10 @@ class ToolPipelineTests(unittest.IsolatedAsyncioTestCase):
         return responses
 
     @staticmethod
-    def exchange(call_id, arguments, result):
+    def exchange(call_id, arguments, result, *, name="echo"):
         return [
             {"role": "assistant", "content": "", "tool_calls": [{
-                "id": call_id, "function": {"name": "echo", "arguments": arguments},
+                "id": call_id, "function": {"name": name, "arguments": arguments},
             }]},
             {"role": "tool", "tool_call_id": call_id, "content": result},
         ]

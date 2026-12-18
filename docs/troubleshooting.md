@@ -19,6 +19,7 @@
 | `RATE_LIMIT` / `QUOTA`、重试告警出现在正文、#14/#19 | [notices.py](../agy_provider/notices.py)、[errors.py](../agy_provider/errors.py)、[failure_guard.py](../agy_provider/failure_guard.py)、[system_prompt.py](../agy_provider/system_prompt.py) | [告警](../tests/test_notices.py)、[候选](../tests/test_content_429.py)、[宿主能力声明](../tests/test_system_prompt.py)、[Safe Mode](../tests/test_safe_mode_rule.py)、[冷却](../tests/test_failure_guard.py) | [429](#rate_limit--quota-与-14) |
 | `EMPTY` / `TOOL_PERMISSION`、合法 MCP 被取消 | [transport.py](../agy_provider/transport.py) `_permission_option`、[tools.py](../agy_provider/tools.py) `ToolBroker.authorize_permission`、[tool_turn.py](../agy_provider/tool_turn.py) | [一次性权限](../tests/test_mcp_permissions.py)、[拒绝归因](../tests/test_permission_attribution.py)、[工具链](../tests/test_tool_pipeline.py) | [权限及空回复](#empty权限拒绝与-12) |
 | `TOOL_ARGUMENTS` / `TOOL_SCHEMA`，工具被跳过或参数被拒 | [tool_schema.py](../agy_provider/tool_schema.py)、[tool_snapshot.py](../agy_provider/tool_snapshot.py) `ToolSnapshot`、[tools.py](../agy_provider/tools.py) `ToolBroker.dispatch`、[schema_regex.py](../agy_provider/schema_regex.py)、[schema_formats.py](../agy_provider/schema_formats.py) | [schema](../tests/test_tool_schemas.py)、[#77](../tests/test_issue77_schema_compat.py) | [原始契约](#tool_arguments-与-13) |
+| private_companion 日历返回 `growth_source_unavailable`（#110） | [host_turn.py](../agy_provider/host_turn.py)、[tool_turn.py](../agy_provider/tool_turn.py) | [本轮材料与工具回填](../tests/test_tool_pipeline.py) | [本轮证据句柄](#turn-evidence) |
 | `TOOLS_DISABLED` / `TOOL_CHOICE`、原生读取不可用或实验搜索被中止 | [builtin_tools.py](../agy_provider/builtin_tools.py)、[host_turn.py](../agy_provider/host_turn.py) `resolve_tools_mode` / `format_builtin_denied_notice`、[provider.py](../agy_provider/provider.py)、[sessions.py](../agy_provider/sessions.py) | [策略](../tests/test_issue38_permissions.py)、[只读/无 MCP](../tests/test_issue41_readonly_builtins.py)、[DOM](../tests/setup.test.mjs) | [工具检查](#工具图片与监控) |
 | `TOOL_TIMEOUT` / `TOOL_STALE`，长工具返回后无关回复或尝试 fallback | [tools.py](../agy_provider/tools.py)、[turn_runner.py](../agy_provider/turn_runner.py) `TimedOutTool` / `validate_recovery_gate` / `settle_turn_exit`、[tool_turn.py](../agy_provider/tool_turn.py) `chat_events` | [迟到结果/收尾](../tests/test_tool_pipeline.py)、[防重放](../tests/test_host_replay.py) | [超时回填](#宿主工具执行超时后的回填) |
 | `TOOL_CONTEXT` / `TOOL_HISTORY`、工具图片续轮、步数用尽或交接后发生重放 | [host_compat.py](../agy_provider/host_compat.py) `max_steps_notice`、[host_turn.py](../agy_provider/host_turn.py) `prepare_host_turn`、[provider.py](../agy_provider/provider.py)、[messages.py](../agy_provider/messages.py) `tool_continuation_tail`、[tool_turn.py](../agy_provider/tool_turn.py) | [图片回填与收尾](../tests/test_tool_pipeline.py)、[runner fallback](../tests/test_host_replay.py)、[副作用](../tests/test_b06_side_effects.py) | [工具图片](#工具图片与监控)、[步数收尾](#步数耗尽后的收尾) |
@@ -73,6 +74,15 @@ python -m agy_provider.probe --command /absolute/path/to/agy --timeout 60
 用合成工具对比 `to_host_schema` 和模型 `inputSchema`，定位错误发生在模型、桥校验还是宿主执行。验证缺失 `items`、显式 string、空/嵌套数组以及源对象不变。两份 schema 变化均应更新指纹。参见[权限与 schema](architecture.md#mcp-的两层权限与两份-schema)。
 
 若看到本地告警 `AGY 工具桥跳过 N 个不兼容工具 schema：...`，日志会安全列出受控截断后的工具名、错误码及结构路径原因（如 `unsupported_keyword=$ref @ properties.x`、`invalid_pattern`、`unsafe_pattern`），不会记录参数默认值、枚举或描述原文；公开脱敏诊断报告仅保留 `TOOL_SCHEMA` 计数与错误码。若报 `TOOL_SCHEMA 工具集超过预算`，按报错中的脱敏计数与字节数核对可注册的活跃工具是否超过 256 个，或其 UTF-8 序列化声明是否超过 2 MiB。AstrBot 4.30 下 ACP 候选会请求完整 `full` 工具集，装有大量 MCP 工具时更易触顶，可精简未用工具或 MCP 服务。注册预算与工具调用次数、参数和结果预算各自生效。CLI 与模型对大工具集的实际承载仍须以实机为准。
+
+<a id="turn-evidence"></a>
+## private_companion 日历缺少本轮证据句柄（#110）
+
+先区分两条路径。private_companion 7.5.12 的 [模型消息组装](https://github.com/menglimi/astrbot_plugin_private_companion/blob/a6f2ae02eb60a29b8049fc168e30220e05f543e2/companion_v2/adapters/astrbot/model_wire.py#L262-L273) 可把 `growth_evidence_handles` 放进当前用户 JSON 的 `materials`。AstrBot [原生工具路径](https://github.com/menglimi/astrbot_plugin_private_companion/blob/a6f2ae02eb60a29b8049fc168e30220e05f543e2/astrbot_host/core_reply_tools.py#L1049-L1063) 则由 `companion_v2_turn_evidence`（`turn.evidence`）返回本轮 `evidence_handles`，供 `companion_v2_calendar_command` 引用。只在首条 prompt 中搜索句柄无法判定它是否丢失。
+
+1. 核对当前工具清单是否包含取证工具。若已提供但模型跳过取证，可在 [`eager_mcp_tools`](api.md#工具策略) 中加入 `companion_v2_turn_evidence`，重载插件并新建会话做对照。提前加载只影响声明，不能保证模型调用。
+2. 按顺序核对取证调用、宿主审批、结果回填和日历调用。正常回填经原 MCP 调用返回，无需另发 prompt。只记录各阶段是否发生、是否成功和句柄是否匹配，不记录实际值、参数或正文。
+3. 缺少有效句柄时停止写入，不猜测、跨轮复用或自动重试。用合成材料运行 `python -m unittest tests.test_tool_pipeline -k issue110 -v` 可分别检查用户输入和无参数工具回填。
 
 ## 启动、登录与模型设置
 
